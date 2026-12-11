@@ -598,3 +598,6 @@ class Service:
                 if p.phase != "deleted":
                     p.dirty = True
                     c.execute(update(parties).where(parties.c.id == p.id).values(data=p.dump()))
+
+    def _voice_clear(self, c, p, actor, a, s, now):
+        p.voice = {}
