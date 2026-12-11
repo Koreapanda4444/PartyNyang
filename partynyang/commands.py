@@ -214,7 +214,7 @@ class Commands(commands.Cog):
     async def help(self, i: discord.Interaction):
         await reply(
             i,
-            "**PartyPingBot 사용법**\n"
+            "**PartyNyang 사용법**\n"
             "`/모집 게임 제목 인원`으로 모집을 만드세요. 시간은 `YYYY-MM-DD HH:MM` 한국 시간으로 입력합니다.\n"
             "참가하기를 누르면 참가하고, 만석이면 대기열에 들어갑니다. 빈자리는 대기 순서대로 충원됩니다.\n"
             "모집장도 참가하기 버튼으로 게임 참가 여부를 정합니다.\n"

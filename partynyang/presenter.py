@@ -75,7 +75,7 @@ class Presenter:
                         if (
                             msg.author.id == self.bot.user.id
                             and msg.embeds
-                            and msg.embeds[0].footer.text == f"PartyPingBot · {p.id}"
+                            and msg.embeds[0].footer.text == f"PartyNyang · {p.id}"
                         ):
                             recovered = msg
                             break

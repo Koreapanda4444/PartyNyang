@@ -30,7 +30,7 @@ class InstanceLock:
         except OSError as exc:
             self.handle.close()
             self.handle = None
-            raise SystemExit("같은 DB를 사용하는 PartyPingBot이 이미 실행 중입니다.") from exc
+            raise SystemExit("같은 DB를 사용하는 PartyNyang이 이미 실행 중입니다.") from exc
         return self
 
     def __exit__(self, *args):

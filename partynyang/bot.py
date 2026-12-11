@@ -15,7 +15,7 @@ from .service import Service
 log = logging.getLogger(__name__)
 
 
-class PartyPingBot(commands.Bot):
+class PartyNyang(commands.Bot):
     def __init__(self, db):
         intents = discord.Intents.default()
         intents.members = True

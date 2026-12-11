@@ -1,4 +1,4 @@
-# PartyPingBot
+# PartyNyang
 
 개인 서버에서 게임 참가자를 모집하고 팀과 통화방을 관리하는 디스코드 봇입니다. 일반 파티와 내전을 구분하지 않으며, 모집마다 필요한 기능을 선택해서 사용합니다. Python 3.12 환경에서 직접 실행합니다.
 
@@ -37,14 +37,14 @@ cp .env.example .env
 .venv/bin/python app.py
 ```
 
-`python -m partyping`으로도 실행할 수 있습니다. 시작할 때 DB 폴더를 만들고 Alembic 마이그레이션을 적용합니다. 같은 DB를 사용하는 봇을 중복 실행하면 실행을 중단합니다. 종료할 때는 `Ctrl+C`를 누릅니다.
+`python -m partynyang`으로도 실행할 수 있습니다. 시작할 때 DB 폴더를 만들고 Alembic 마이그레이션을 적용합니다. 같은 DB를 사용하는 봇을 중복 실행하면 실행을 중단합니다. 종료할 때는 `Ctrl+C`를 누릅니다.
 
 ### 환경 변수
 
 | 항목 | 설명 | 기본값 |
 |---|---|---|
 | `DISCORD_TOKEN` | 디스코드 봇 토큰 | 필수 |
-| `DATABASE_URL` | 파일 기반 SQLite 경로 | `sqlite:///data/partyping.sqlite3` |
+| `DATABASE_URL` | 파일 기반 SQLite 경로 | `sqlite:///data/partynyang.sqlite3` |
 | `DEV_GUILD_ID` | 명령어를 즉시 동기화할 개발 서버 ID | 비워 두면 전역 동기화 |
 | `LOG_LEVEL` | 콘솔 로그 수준 | `INFO` |
 

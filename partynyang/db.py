@@ -40,7 +40,7 @@ outbox = Table(
 
 class Database:
     def __init__(self, url=None):
-        self.url = url or os.getenv("DATABASE_URL", "sqlite:///data/partyping.sqlite3")
+        self.url = url or os.getenv("DATABASE_URL", "sqlite:///data/partynyang.sqlite3")
         if self.url.startswith("sqlite:///") and ":memory:" not in self.url:
             Path(self.url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
         kwargs = {"poolclass": StaticPool} if ":memory:" in self.url else {}

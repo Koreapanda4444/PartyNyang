@@ -4,7 +4,7 @@ from pathlib import Path
 from alembic import context
 from sqlalchemy import create_engine
 
-from partyping.db import metadata
+from partynyang.db import metadata
 
 config = context.config
 url = config.attributes.get("database_url") or os.getenv(
