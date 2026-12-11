@@ -7,6 +7,7 @@ import os
 import discord
 from discord.ext import commands, tasks
 
+from .catalog import Portal
 from .commands import Commands
 from .interactions import ActionButton
 from .presenter import Presenter
@@ -31,7 +32,7 @@ class PartyNyang(commands.Bot):
 
     async def setup_hook(self):
         await asyncio.to_thread(self.service.restore)
-        self.add_dynamic_items(ActionButton)
+        self.add_dynamic_items(ActionButton, Portal)
         await self.add_cog(Commands(self))
         if dev_guild := os.getenv("DEV_GUILD_ID"):
             guild = discord.Object(id=int(dev_guild))

@@ -9,10 +9,9 @@ from discord.ext import commands
 from .domain import parse_time, require
 from .interactions import actor, reply, report_error
 from .menus import open_party_menu
-from .messages import BRAND_COLOR, jump, stamp
+from .messages import jump
 from .reminder_menu import safe_subscription_role
 from .settings_menu import channels_menu, settings_menu
-from .ui import Menu
 
 
 class Commands(commands.Cog):
@@ -107,33 +106,27 @@ class Commands(commands.Cog):
     @app_commands.command(name="목록", description="현재 서버의 활성 모집을 확인합니다.")
     @app_commands.guild_only()
     async def active(self, i: discord.Interaction):
-        await listing(i)
+        from .catalog import public_list
 
-    @app_commands.command(name="내모집", description="내가 만들거나 참가한 모집을 확인합니다.")
+        await public_list(i)
+
+    @app_commands.command(name="내모집", description="내 모집과 참가·대기 현황을 확인합니다.")
     @app_commands.guild_only()
     async def mine(self, i: discord.Interaction):
-        await listing(i, mine=True)
+        from .catalog import browse
 
-    @app_commands.command(name="알림", description="게임 모집 알림 역할을 구독하거나 해제합니다.")
+        await browse(i, kind="mine")
+
+    @app_commands.command(name="알림", description="게임별 알림 구독을 관리합니다.")
     @app_commands.guild_only()
     @app_commands.rename(game="게임", subscribe="구독")
     @app_commands.autocomplete(game=games_autocomplete)
-    async def subscribe(self, i: discord.Interaction, game: str, subscribe: bool):
-        await i.response.defer(ephemeral=True, thinking=True)
-        actor(i)
-        games = await asyncio.to_thread(self.bot.service.game_list, str(i.guild_id))
-        row = next((g for g in games if g["name"] == game), None)
-        require(row and row["role_id"], "알림 역할이 등록된 게임을 선택하세요.")
-        role = i.guild.get_role(int(row["role_id"]))
-        require(role is not None, "알림 역할이 삭제되었습니다. 관리자에게 확인하세요.")
-        if subscribe:
-            safe_subscription_role(role, i.guild.me)
-        require(i.guild.me.guild_permissions.manage_roles, "봇의 역할 관리 권한이 필요합니다.")
-        if subscribe:
-            await i.user.add_roles(role, reason="게임 모집 알림 구독")
-        else:
-            await i.user.remove_roles(role, reason="게임 모집 알림 구독 해제")
-        await reply(i, "알림을 구독했습니다." if subscribe else "알림 구독을 해제했습니다.")
+    async def subscribe(self, i: discord.Interaction, game: str | None = None, subscribe: bool | None = None):
+        from .catalog import change_subscription, subscriptions
+
+        if game is not None and subscribe is not None:
+            await change_subscription(i, game, subscribe)
+        await subscriptions(i, game)
 
     @app_commands.command(name="설정", description="서버별 모집·알림·권한을 설정합니다.")
     @app_commands.guild_only()
@@ -142,7 +135,7 @@ class Commands(commands.Cog):
         require(actor(i).admin, "서버 관리자만 사용할 수 있습니다.")
         await settings_menu(i)
 
-    @app_commands.command(name="게임관리", description="서버 게임 목록과 알림 역할을 관리합니다.")
+    @app_commands.command(name="게임관리", description="게임과 알림 역할을 한 패널에서 관리합니다.")
     @app_commands.guild_only()
     @app_commands.default_permissions(administrator=True)
     @app_commands.rename(action="작업", game="게임", role="알림역할", new_name="새이름")
@@ -163,29 +156,32 @@ class Commands(commands.Cog):
         role: discord.Role | None = None,
         new_name: str | None = None,
     ):
+        from .catalog import games_panel
+
         require(actor(i).admin, "서버 관리자만 사용할 수 있습니다.")
-        await i.response.defer(ephemeral=True, thinking=True)
-        if action == "list":
-            return await games_list(i)
-        require(game is not None, "게임 이름을 입력하세요.")
-        require(action != "rename" or bool(new_name), "새 게임 이름을 입력하세요.")
-        if role:
-            safe_subscription_role(role, i.guild.me)
-        role_id = str(role.id) if role else None
-        if action == "rename" and not role:
-            existing = await asyncio.to_thread(self.bot.service.game_list, str(i.guild_id))
-            row = next((g for g in existing if g["name"] == game), None)
-            require(row is not None, "등록된 게임을 선택하세요.")
-            role_id = row["role_id"]
-        await asyncio.to_thread(
-            self.bot.service.game_edit,
-            actor(i),
-            game,
-            role_id,
-            new_name=new_name if action == "rename" else None,
-            remove=action == "delete",
-        )
-        await reply(i, "게임 목록을 변경했습니다.")
+        if action != "list":
+            from .panels import acknowledge
+
+            await acknowledge(i)
+            require(game is not None, "게임 이름을 입력하세요.")
+            require(action != "rename" or bool(new_name), "새 이름을 입력하세요.")
+            if role:
+                safe_subscription_role(role, i.guild.me)
+            role_id = str(role.id) if role else None
+            if action == "rename" and role is None:
+                rows = await asyncio.to_thread(self.bot.service.game_list, str(i.guild_id))
+                row = next((r for r in rows if r["name"] == game), None)
+                require(row is not None, "등록된 게임을 선택하세요.")
+                role_id = row["role_id"]
+            await asyncio.to_thread(
+                self.bot.service.game_edit,
+                actor(i),
+                game,
+                role_id,
+                new_name=new_name if action == "rename" else None,
+                remove=action == "delete",
+            )
+        await games_panel(i, new_name if action == "rename" else game)
 
     @app_commands.command(name="채널관리", description="모집·알림·통화방 채널을 설정합니다.")
     @app_commands.guild_only()
@@ -194,115 +190,23 @@ class Commands(commands.Cog):
         require(actor(i).admin, "서버 관리자만 사용할 수 있습니다.")
         await channels_menu(i)
 
-    @app_commands.command(name="모집관리", description="관리 권한이 있는 서버 모집을 확인합니다.")
+    @app_commands.command(name="모집관리", description="서버의 활성 모집을 관리합니다.")
     @app_commands.guild_only()
     @app_commands.rename(party_id="모집아이디")
     async def moderation(self, i: discord.Interaction, party_id: str | None = None):
+        from .catalog import browse
+
         a = actor(i)
-        s = await asyncio.to_thread(self.bot.service.settings, a.guild_id)
-        require(self.bot.service.is_manager(a, s), "서버 관리자 또는 지정 관리 역할이 필요합니다.")
+        settings = await asyncio.to_thread(self.bot.service.settings, a.guild_id)
+        require(self.bot.service.is_manager(a, settings), "서버 관리자 또는 관리 역할이 필요합니다.")
         if party_id:
             await open_party_menu(i, party_id)
         else:
-            await listing(i, moderate=True)
+            await browse(i, kind="moderate")
 
-    @app_commands.command(name="도움말", description="모집 생성과 참가·관리 방법을 안내합니다.")
+    @app_commands.command(name="도움말", description="파티냥 사용 방법을 확인합니다.")
     @app_commands.guild_only()
     async def help(self, i: discord.Interaction):
-        await reply(
-            i,
-            "**파티냥 사용법**\n"
-            "`/모집 게임 제목 인원`으로 모집을 만드세요. 시간은 `YYYY-MM-DD HH:MM` 한국 시간으로 입력합니다.\n"
-            "참가하기를 누르면 참가하고, 만석이면 대기열에 들어갑니다. 빈자리는 대기 순서대로 충원됩니다.\n"
-            "모집장도 참가하기 버튼으로 게임 참가 여부를 정합니다.\n"
-            "관리 버튼에서 내용·인원·시간·참가자·부모집장·팀·통화방·알림·진행 상태를 변경합니다.\n"
-            "팀 편성은 선택 기능입니다. 맞밸 그룹 구성원은 서로 다른 팀에 배치됩니다.\n"
-            "준비 확인이 켜지면 참가자는 자신의 준비 버튼을 누르세요.\n"
-            "`/목록` 활성 모집 · `/내모집` 내 모집 · `/알림` 게임 알림 구독\n"
-            "`/설정` 서버 설정 · `/게임관리` 게임·역할 · `/채널관리` 채널 · `/모집관리` 서버 모집 관리\n"
-            "모집이 꽉 차도 자동 시작하지 않습니다. 관리자가 시작·종료를 결정합니다.",
-        )
+        from .catalog import public_help
 
-
-async def listing(i, *, mine=False, moderate=False, page=0):
-    if not i.response.is_done():
-        await i.response.defer(ephemeral=True, thinking=True)
-    a = actor(i)
-    uid = a.id
-    parties = await asyncio.to_thread(i.client.service.list, str(i.guild_id), active=not mine)
-    if mine:
-        parties = [p for p in parties if uid == p.leader or uid in p.participants + p.waiting + p.deputies]
-    visible = []
-    for p in parties:
-        channel = i.guild.get_channel(int(p.channel_id))
-        if channel and channel.permissions_for(i.user).view_channel:
-            visible.append(p)
-    parties = sorted(visible, key=lambda p: p.created_at, reverse=True)
-    page_count = max(1, (len(parties) + 4) // 5)
-    page = min(max(page, 0), page_count - 1)
-    shown = parties[page * 5 : (page + 1) * 5]
-    view = Menu(i)
-    lines = []
-    for p in shown:
-        lines.append(
-            f"**{discord.utils.escape_markdown(p.title)}** · {discord.utils.escape_markdown(p.game)}\n"
-            f"{p.status} · {len(p.participants)}/{p.capacity}명 · {stamp(p.starts_at)}\n{jump(p) or '게시 대기'}"
-        )
-    manageable = []
-    s = await asyncio.to_thread(i.client.service.settings, str(i.guild_id))
-    for p in shown:
-        if a.id == p.leader or a.id in p.deputies or i.client.service.is_manager(a, s):
-            manageable.append(p)
-    if manageable:
-
-        async def selected(j, party_id):
-            await open_party_menu(j, party_id)
-
-        view.select([(p.id, p.title[:95]) for p in manageable], selected, "모집 관리")
-    if page:
-
-        async def previous(j):
-            await listing(j, mine=mine, moderate=moderate, page=page - 1)
-
-        view.button("이전", previous)
-    if page + 1 < page_count:
-
-        async def following(j):
-            await listing(j, mine=mine, moderate=moderate, page=page + 1)
-
-        view.button("다음", following)
-
-    result = discord.Embed(
-        title="내 모집" if mine else "현재 모집",
-        color=BRAND_COLOR,
-        description="\n\n".join(lines) or "해당하는 모집이 없습니다.",
-    )
-    result.set_footer(text=f"{page + 1}/{page_count}쪽")
-    await reply(i, embed=result, view=view)
-
-
-async def games_list(i, page=0):
-    rows = await asyncio.to_thread(i.client.service.game_list, str(i.guild_id))
-    view = Menu(i, admin=True)
-    if page:
-
-        async def previous(j):
-            await games_list(j, page - 1)
-
-        view.button("이전", previous)
-    if (page + 1) * 10 < len(rows):
-
-        async def following(j):
-            await games_list(j, page + 1)
-
-        view.button("다음", following)
-    text = "\n".join(
-        discord.utils.escape_markdown(row["name"])
-        + (f" · <@&{row['role_id']}>" if row["role_id"] else " · 역할 없음")
-        for row in rows[page * 10 : (page + 1) * 10]
-    )
-    result = discord.Embed(
-        title="게임 목록", description=text or "등록된 게임이 없습니다.", color=BRAND_COLOR
-    )
-    result.set_footer(text=f"{page + 1}/{max(1, (len(rows) + 9) // 10)}쪽")
-    await reply(i, embed=result, view=view)
+        await public_help(i)

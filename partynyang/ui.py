@@ -226,9 +226,7 @@ async def user_pick(interaction, p, title, callback, minimum=1, maximum=1):
     await reply(interaction, title, view=view)
 
 
-@screen("채널 선택")
-async def channel_pick(interaction, p, title, callback, *, voice=True, maximum=1, admin=False, minimum=1):
-    view = Menu(interaction, p.id if p else None, admin=admin)
+def channel_selector(title, callback, *, voice=True, maximum=1, minimum=1):
     item = discord.ui.ChannelSelect(
         placeholder=title,
         min_values=minimum,
@@ -241,19 +239,27 @@ async def channel_pick(interaction, p, title, callback, *, voice=True, maximum=1
         channels = []
         for value in item.values:
             channel = i.guild.get_channel(value.id) or await i.guild.fetch_channel(value.id)
-            require(channel.guild.id == i.guild.id, "같은 서버의 채널만 선택하세요.")
-            require(channel.permissions_for(i.user).view_channel, "접근할 수 없는 채널입니다.")
-            perms = channel.permissions_for(i.guild.me)
             require(
-                perms.view_channel
-                and (perms.connect if voice else perms.send_messages and perms.embed_links),
+                channel.guild.id == i.guild.id and channel.permissions_for(i.user).view_channel,
+                "접근할 수 있는 같은 서버의 채널을 선택하세요.",
+            )
+            permissions = channel.permissions_for(i.guild.me)
+            require(
+                permissions.view_channel
+                and (permissions.connect if voice else permissions.send_messages and permissions.embed_links),
                 "봇의 채널 접근·연결·메시지 권한을 확인하세요.",
             )
             channels.append(str(channel.id))
         await callback(i, channels)
 
     item.callback = chosen
-    view.add_item(item)
+    return item
+
+
+@screen("채널 선택")
+async def channel_pick(interaction, p, title, callback, *, voice=True, maximum=1, admin=False, minimum=1):
+    view = Menu(interaction, p.id if p else None, admin=admin)
+    view.add_item(channel_selector(title, callback, voice=voice, maximum=maximum, minimum=minimum))
     await reply(interaction, title, view=view)
 
 
@@ -277,3 +283,22 @@ def ids(text):
     values = re.findall(r"\d+", text)
     require(len(values) == len(set(values)), "사용자를 중복 지정했습니다.")
     return values
+
+
+@screen("작업 확인")
+async def confirm_task(i, text, callback, *, danger=False):
+    panel = session(i)
+    target = panel.history[-1] if panel.history else panel.home
+    view = Menu(i)
+
+    async def yes(j):
+        panel.current = target
+        await callback(j)
+
+    async def no(j):
+        panel.current = target
+        await reply(j, "작업을 취소했습니다.")
+
+    view.button("확인", yes, style=discord.ButtonStyle.danger if danger else discord.ButtonStyle.success)
+    view.button("취소", no)
+    await reply(i, text, view=view)
