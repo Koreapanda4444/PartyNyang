@@ -42,8 +42,8 @@ class Commands(commands.Cog):
         voice="통화방",
     )
     @app_commands.describe(
-        starts="한국 시간 YYYY-MM-DD HH:MM",
-        closes="한국 시간 YYYY-MM-DD HH:MM",
+        starts="한국 시간: 내일 오후 9시, 23:30, 30분 뒤, YYYY-MM-DD HH:MM",
+        closes="한국 시간: 내일 오후 9시, 23:30, 30분 뒤, YYYY-MM-DD HH:MM",
         interval="분 단위, 최소 5분. 생략하면 서버 기본값",
     )
     @app_commands.autocomplete(game=games_autocomplete)
@@ -71,11 +71,14 @@ class Commands(commands.Cog):
             perms.view_channel and perms.send_messages and perms.embed_links and perms.read_message_history,
             "봇에 채널 보기·메시지 전송·링크 첨부·기록 읽기 권한이 필요합니다.",
         )
+        now = self.bot.service.clock()
         options = {"description": description}
         if starts:
-            options["starts_at"] = parse_time(starts)
+            options["starts_at"] = parse_time(starts, now=now)
         if closes:
-            options["closes_at"] = parse_time(closes)
+            options["closes_at"] = parse_time(closes, now=now)
+        options["immediate_start"] = bool(starts and starts.strip() == "지금")
+        options["immediate_close"] = bool(closes and closes.strip() == "지금")
         if interval is not None:
             options.update(reminder_minutes=interval, reminder_enabled=True)
         if voice:

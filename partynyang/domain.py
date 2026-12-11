@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import random
+import re
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 
@@ -15,16 +16,52 @@ def require(condition, message):
         raise RuleError(message)
 
 
-def parse_time(value: str) -> float | None:
-    if not value.strip() or value.strip() == "-":
+def parse_time(value: str, *, now=None, allow_past=False) -> float | None:
+    text = value.strip()
+    if text in {"", "-", "미정"}:
         return None
+    zone = ZoneInfo("Asia/Seoul")
+    if isinstance(now, datetime):
+        base = now.replace(tzinfo=zone) if now.tzinfo is None else now.astimezone(zone)
+    else:
+        base = datetime.fromtimestamp(now, zone) if now is not None else datetime.now(zone)
+    if text == "지금":
+        return base.timestamp()
+    relative = re.fullmatch(r"(?:(\d+)\s*시간)?\s*(?:(\d+)\s*분)?\s*(?:뒤|후)", text)
+    if relative and any(relative.groups()):
+        minutes = int(relative[1] or 0) * 60 + int(relative[2] or 0)
+        require(0 < minutes <= 525600, "상대 시간은 1분~1년 범위로 입력하세요.")
+        return (base + timedelta(minutes=minutes)).timestamp()
+    clock = re.fullmatch(
+        r"(?:(오늘|내일)\s*)?(?:(오전|오후)\s*)?(\d{1,2})(?:(시)(?:\s*(\d{1,2})분?)?|:(\d{2}))", text
+    )
     try:
-        dt = datetime.fromisoformat(value.strip())
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=ZoneInfo("Asia/Seoul"))
+        if clock:
+            day, period, hour, korean, minute, colon_minute = clock.groups()
+            hour, minute = int(hour), int(minute or colon_minute or 0)
+            if period:
+                require(1 <= hour <= 12, "오전·오후 시각은 1~12시로 입력하세요.")
+                hour = hour % 12 + (12 if period == "오후" else 0)
+            elif korean and 1 <= hour <= 12:
+                raise RuleError("오전·오후를 지정하거나 24시간 형식(예: 23:30)으로 입력하세요.")
+            require(0 <= hour <= 23 and 0 <= minute <= 59, "시각은 00:00~23:59 범위여야 합니다.")
+            date = base.date() + timedelta(days=1 if day == "내일" else 0)
+            dt = datetime.combine(date, datetime.min.time(), zone).replace(hour=hour, minute=minute)
+            if not allow_past and dt < base and day is None:
+                raise RuleError("오늘의 해당 시각은 이미 지났습니다. '내일 23:30'처럼 날짜를 지정하세요.")
+        else:
+            dt = datetime.fromisoformat(text)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=zone)
+        require(
+            allow_past or dt.timestamp() >= base.timestamp(),
+            "이미 지난 일정입니다. 미래 시간이나 '지금'을 입력하세요.",
+        )
         return dt.timestamp()
-    except ValueError as exc:
-        raise RuleError("시간은 2026-12-20 21:00 형식으로 입력하세요. 기본 시간대는 한국입니다.") from exc
+    except ValueError as error:
+        if isinstance(error, RuleError):
+            raise
+        raise RuleError("시간을 확인하세요. 예: 내일 오후 9시, 23:30, 30분 뒤, YYYY-MM-DD HH:MM") from error
 
 
 @dataclass

@@ -168,7 +168,19 @@ class Service:
         p.mention_role_source = "auto" if automatic else "custom"
         p.mention_role_set_by = actor.id if not automatic and role else None
 
-    def create(self, actor: Actor, channel_id, game, title, capacity, *, request_id=None, **options):
+    def create(
+        self,
+        actor: Actor,
+        channel_id,
+        game,
+        title,
+        capacity,
+        *,
+        request_id=None,
+        immediate_start=False,
+        immediate_close=False,
+        **options,
+    ):
         now = self.clock()
         with self.db.transaction() as c:
             s = self.settings(actor.guild_id, c)
@@ -229,11 +241,16 @@ class Service:
                     self.assign_mention(c, p, actor, value)
                 else:
                     setattr(p, key, value)
+            if immediate_start:
+                p.starts_at = now
+            if immediate_close:
+                p.closes_at = now
+                p.accepting = False
             require(p.capacity <= s["max_capacity"], "서버 최대 모집 인원을 초과했습니다.")
             require(p.reminder_minutes >= s["min_reminder_minutes"], "서버 최소 알림 간격을 확인하세요.")
             validate_party(p, s)
-            require(not p.closes_at or p.closes_at > now, "마감 시간은 미래여야 합니다.")
-            require(not p.starts_at or p.starts_at > now, "시작 시간은 미래여야 합니다.")
+            require(not p.closes_at or p.closes_at >= now, "마감 시간은 미래여야 합니다.")
+            require(not p.starts_at or p.starts_at >= now, "시작 시간은 미래여야 합니다.")
             if p.reminder_enabled:
                 p.next_reminder = now + p.reminder_minutes * 60
             c.execute(insert(parties).values(id=p.id, guild_id=p.guild_id, data=p.dump()))
@@ -318,8 +335,18 @@ class Service:
         p.waiting = users
 
     def _edit(self, c, p, actor, a, s, now):
+        a = dict(a)
+        if a.pop("immediate_start", False):
+            a["starts_at"] = now
+        if a.pop("immediate_close", False):
+            a["closes_at"] = now
         allowed = {"game", "title", "description", "starts_at", "closes_at"}
         require(set(a) <= allowed, "수정할 수 없는 필드입니다.")
+        for field in ("starts_at", "closes_at"):
+            if field in a and a[field] is not None:
+                require(
+                    a[field] >= now or a[field] == getattr(p, field), "이미 지난 일정으로 변경할 수 없습니다."
+                )
         if "game" in a and a["game"] != p.game:
             self._team_reset(c, p, actor, {}, s, now)
             if p.mention_role_source != "custom":

@@ -164,8 +164,8 @@ async def edit_form(i, p, kind):
             )
 
         fields = [
-            ("starts_at", "시작 시간 · 한국 시간 (비우면 미정)", fmt(p.starts_at), False, 40),
-            ("closes_at", "마감 시간 · 한국 시간 (비우면 미정)", fmt(p.closes_at), False, 40),
+            ("starts_at", "시작 · 내일 오후 9시 / 지금 / 미정", fmt(p.starts_at), False, 40),
+            ("closes_at", "마감 · 30분 뒤 / 날짜와 시각 / 미정", fmt(p.closes_at), False, 40),
         ]
     else:
         fields = [
@@ -175,7 +175,14 @@ async def edit_form(i, p, kind):
 
     async def submit(j, values):
         if kind == "schedule":
-            values = {key: parse_time(value) for key, value in values.items()}
+            raw = values
+            now = j.client.service.clock()
+            values = {
+                key: getattr(p, key) if value == fmt(getattr(p, key)) else parse_time(value, now=now)
+                for key, value in raw.items()
+            }
+            values["immediate_start"] = raw["starts_at"] == "지금"
+            values["immediate_close"] = raw["closes_at"] == "지금"
         if kind == "capacity":
             values = {
                 "capacity": int(values["capacity"]),
