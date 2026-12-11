@@ -110,7 +110,9 @@ class Party:
 
     @classmethod
     def load(cls, data):
-        return cls(**data)
+        party = cls(**data)
+        party.reconcile()
+        return party
 
     def dump(self):
         return asdict(self)
@@ -137,13 +139,33 @@ class Party:
         return self.active and self.accepting and len(self.participants) < self.capacity
 
     def reconcile(self, old_members=None):
-        self.ready = [u for u in self.ready if u in self.participants]
-        self.deputies = [u for u in self.deputies if u in self.participants]
-        if old_members is not None and old_members != self.participants and self.teams:
-            self.team_confirmed = False
-            self.team_stale = True
-            self.teams = [[u for u in team if u in self.participants] for team in self.teams]
-            self.locks = {u: t for u, t in self.locks.items() if u in self.participants}
+        members = set(self.participants)
+        self.ready = [u for u in self.ready if u in members]
+        self.deputies = [u for u in self.deputies if u in members]
+        groups = [group for g in self.groups if len(group := [u for u in g if u in members]) >= 2]
+        targets = [u for u in self.targets if u in members]
+        changed_conditions = groups != self.groups or targets != self.targets
+        self.groups, self.targets = groups, targets
+        teams = [[u for u in team if u in members] for team in self.teams]
+        changed = (
+            changed_conditions
+            or teams != self.teams
+            or (old_members is not None and old_members != self.participants)
+        )
+        self.teams = teams
+        self.locks = {
+            u: t for u, t in self.locks.items() if u in members and type(t) is int and 0 <= t < len(teams)
+        }
+        self.team_names = [
+            (self.team_names[i] if i < len(self.team_names) else f"{i + 1}팀") for i in range(len(teams))
+        ]
+        self.voice = {
+            k: v for k, v in self.voice.items() if k == "common" or (k.isdecimal() and int(k) < len(teams))
+        }
+        if changed and teams:
+            self.team_confirmed, self.team_stale = False, True
+        if self.team_confirmed and not has_confirmed_teams(self):
+            self.team_confirmed, self.team_stale = False, True
         if not self.remindable:
             self.next_reminder = None
 
@@ -255,6 +277,7 @@ def form_teams(p: Party, count: int, size: int, targets: list[str], mode: str):
 
 def check_teams(p: Party):
     require(bool(p.teams), "먼저 팀을 편성하세요.")
+    require(2 <= len(p.teams) <= 25 and p.team_size >= 1, "팀 개수와 팀당 인원을 확인하세요.")
     flat = [u for t in p.teams for u in t]
     require(
         not p.team_stale and set(flat) == set(p.targets) and set(flat) <= set(p.participants),
@@ -272,3 +295,13 @@ def check_teams(p: Party):
                 len(positions) == len(group) and len(set(positions)) == len(group),
                 "맞밸 조건에 맞지 않습니다.",
             )
+
+
+def has_confirmed_teams(p):
+    if not p.team_confirmed:
+        return False
+    try:
+        check_teams(p)
+    except RuleError:
+        return False
+    return True

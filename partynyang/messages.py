@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import discord
 
-from .domain import Party
+from .domain import Party, has_confirmed_teams
 
 
 def stamp(value):
@@ -59,7 +59,7 @@ def embed(p: Party):
     if p.phase == "playing":
         result.add_field(name="신규 참가", value="모집 재개 중" if p.accepting else "마감")
     if p.teams:
-        if p.team_confirmed:
+        if has_confirmed_teams(p):
             result.add_field(name="확정된 팀", value=team_text(p, 950), inline=False)
         else:
             result.add_field(
@@ -71,9 +71,15 @@ def embed(p: Party):
             )
     if p.voice:
         voice = "\n".join(
-            f"{'공용' if k == 'common' else p.team_names[int(k)]}: <#{v}>" for k, v in p.voice.items()
+            f"{'공용' if k == 'common' else p.team_names[int(k)]}: <#{v}>"
+            for k, v in p.voice.items()
+            if k == "common" or has_confirmed_teams(p)
         )
-        result.add_field(name="통화방", value=voice[:950], inline=False)
+        result.add_field(
+            name="통화방",
+            value=voice[:950] or "팀 편성을 확정한 뒤 팀별 통화방을 사용할 수 있습니다.",
+            inline=False,
+        )
     if p.ready_active:
         result.add_field(
             name=f"준비 {len(p.ready)}/{len(p.participants)}",

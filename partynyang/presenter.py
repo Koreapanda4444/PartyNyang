@@ -9,7 +9,7 @@ import discord
 from sqlalchemy import delete, select, update
 
 from .db import outbox, parties
-from .domain import Party, require
+from .domain import Party, has_confirmed_teams, require
 from .interactions import party_view, reminder_view
 from .messages import embed, jump, matches_recruitment_footer, reminder_embed
 
@@ -148,7 +148,7 @@ class Presenter:
             return
         if kind == "full" and len(p.participants) < p.capacity:
             return
-        if kind == "teams" and not p.team_confirmed:
+        if kind == "teams" and not has_confirmed_teams(p):
             return
         if kind == "ready" and (
             not p.ready_active or not p.participants or set(p.ready) != set(p.participants)

@@ -6,7 +6,7 @@ import re
 
 import discord
 
-from .domain import Actor, RuleError
+from .domain import Actor, RuleError, has_confirmed_teams
 from .messages import jump
 
 log = logging.getLogger(__name__)
@@ -93,7 +93,11 @@ def party_view(p):
         ("join", "참가하기", not p.active or not p.accepting),
         ("leave", "참가 취소", not p.active),
         ("teams", "팀 편성", not p.active),
-        ("voice", "통화방 입장", not p.active or not p.voice),
+        (
+            "voice",
+            "통화방 입장",
+            not p.active or not p.voice or ("common" not in p.voice and not has_confirmed_teams(p)),
+        ),
         ("manage", "관리", not p.active),
         ("roster", "전체 명단", False),
     ]:

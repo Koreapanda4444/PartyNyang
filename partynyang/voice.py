@@ -23,6 +23,9 @@ async def voice_links(i, p):
     if not i.response.is_done():
         await i.response.defer(ephemeral=True, thinking=True)
     require(p.active, "종료된 모집입니다.")
+    if "common" not in p.voice:
+        require(p.team_confirmed, "팀별 통화방은 편성을 확정한 뒤 사용할 수 있습니다.")
+        check_teams(p)
     view = Menu(i)
     inaccessible = 0
     for key, channel_id in p.voice.items():
