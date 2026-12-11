@@ -89,3 +89,11 @@ receipts = Table(
     Column("party_id", String, nullable=False),
     Column("created", Float, nullable=False),
 )
+
+reminders = Table(
+    "reminders",
+    metadata,
+    Column("message_id", String, primary_key=True),
+    Column("party_id", String, nullable=False, index=True),
+    Column("channel_id", String, nullable=False),
+)

@@ -99,17 +99,26 @@ class Presenter:
             pass
 
     async def delete_reminder(self, p):
-        if not p.reminder_message_id or not p.reminder_message_channel:
-            return
-        try:
-            channel = await self.channel(p.reminder_message_channel, p.guild_id)
-            await self.delete_message(channel, p.reminder_message_id)
-        except (discord.NotFound, discord.Forbidden):
-            log.warning("이전 리마인더 삭제 불가: %s", p.id)
-            return
-        await asyncio.to_thread(
-            self.service.message_state, p.id, reminder_message_id=None, reminder_message_channel=None
-        )
+        history = await asyncio.to_thread(self.service.reminder_history, p.id)
+        if p.reminder_message_id and not any(r["message_id"] == p.reminder_message_id for r in history):
+            history.append({"message_id": p.reminder_message_id, "channel_id": p.reminder_message_channel})
+        for row in history:
+            if not row["channel_id"]:
+                continue
+            try:
+                channel = await self.channel(row["channel_id"], p.guild_id)
+                await self.delete_message(channel, row["message_id"])
+            except discord.NotFound:
+                pass
+            except discord.Forbidden:
+                log.warning("이전 리마인더 삭제 권한 없음: %s", row["message_id"])
+                continue
+            await asyncio.to_thread(self.service.forget_reminder, row["message_id"])
+        remaining = await asyncio.to_thread(self.service.reminder_history, p.id)
+        if not remaining:
+            await asyncio.to_thread(
+                self.service.message_state, p.id, reminder_message_id=None, reminder_message_channel=None
+            )
 
     async def send_event(self, row):
         p = await asyncio.to_thread(self.service.get, row["party_id"])
@@ -149,12 +158,7 @@ class Presenter:
                 ),
                 nonce=row["id"],
             )
-            await asyncio.to_thread(
-                self.service.message_state,
-                p.id,
-                reminder_message_id=str(msg.id),
-                reminder_message_channel=str(channel.id),
-            )
+            await asyncio.to_thread(self.service.record_reminder, p.id, str(msg.id), str(channel.id))
             return
         users = (
             payload.get("users", [])

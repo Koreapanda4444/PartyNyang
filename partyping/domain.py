@@ -169,12 +169,12 @@ def validate_settings(s):
 
 
 def validate_party(p: Party, settings):
-    require(1 <= p.capacity <= settings["max_capacity"], f"모집 인원은 1~{settings['max_capacity']}명입니다.")
+    require(1 <= p.capacity <= 500, "모집 인원은 1~500명입니다.")
     require(0 < len(p.game.strip()) <= 100, "게임 이름은 1~100자입니다.")
     require(0 < len(p.title.strip()) <= 100, "제목은 1~100자입니다.")
     require(len(p.description) <= 1500, "설명은 최대 1500자입니다.")
     require(
-        p.reminder_minutes >= settings["min_reminder_minutes"] and p.reminder_minutes <= 10080,
+        p.reminder_minutes >= 5 and p.reminder_minutes <= 10080,
         "알림 간격은 서버 최소 간격 이상, 최대 10080분입니다.",
     )
     require(

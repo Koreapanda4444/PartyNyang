@@ -97,7 +97,9 @@ class Commands(commands.Cog):
         if role:
             require(not role.is_default(), "@everyone은 알림 대상으로 지정할 수 없습니다.")
         options["mention_role"] = str(role.id) if role else registered["role_id"] if registered else None
-        p = await asyncio.to_thread(self.bot.service.create, a, channel_id, game, title, capacity, **options)
+        p = await asyncio.to_thread(
+            self.bot.service.create, a, channel_id, game, title, capacity, request_id=str(i.id), **options
+        )
         await self.bot.presenter.refresh(p.id)
         p = await asyncio.to_thread(self.bot.service.get, p.id)
         await reply(

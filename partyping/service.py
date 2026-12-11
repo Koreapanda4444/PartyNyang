@@ -5,7 +5,7 @@ import uuid
 
 from sqlalchemy import delete, insert, select, update
 
-from .db import games, guilds, outbox, parties, receipts
+from .db import games, guilds, outbox, parties, receipts, reminders
 from .domain import (
     Actor,
     Party,
@@ -125,10 +125,16 @@ class Service:
             c.execute(delete(games).where(games.c.guild_id == actor.guild_id, games.c.name == name))
             c.execute(insert(games).values(guild_id=actor.guild_id, name=target, role_id=role_id))
 
-    def create(self, actor: Actor, channel_id, game, title, capacity, **options):
+    def create(self, actor: Actor, channel_id, game, title, capacity, *, request_id=None, **options):
         now = self.clock()
         with self.db.transaction() as c:
             s = self.settings(actor.guild_id, c)
+            if request_id:
+                existing_id = c.execute(
+                    select(receipts.c.party_id).where(receipts.c.id == str(request_id))
+                ).scalar_one_or_none()
+                if existing_id:
+                    return self.get(existing_id, actor.guild_id, c)
             require(
                 not s["creator_roles"] or actor.admin or bool(set(actor.roles) & set(s["creator_roles"])),
                 "모집 생성 역할이 필요합니다.",
@@ -176,6 +182,8 @@ class Service:
                     "잘못된 생성 옵션입니다.",
                 )
                 setattr(p, key, value)
+            require(p.capacity <= s["max_capacity"], "서버 최대 모집 인원을 초과했습니다.")
+            require(p.reminder_minutes >= s["min_reminder_minutes"], "서버 최소 알림 간격을 확인하세요.")
             validate_party(p, s)
             require(not p.closes_at or p.closes_at > now, "마감 시간은 미래여야 합니다.")
             require(not p.starts_at or p.starts_at > now, "시작 시간은 미래여야 합니다.")
@@ -183,6 +191,8 @@ class Service:
                 p.next_reminder = now + p.reminder_minutes * 60
             c.execute(insert(parties).values(id=p.id, guild_id=p.guild_id, data=p.dump()))
             self.emit(c, p, "created")
+            if request_id:
+                c.execute(insert(receipts).values(id=str(request_id), party_id=p.id, created=now))
         return p
 
     def execute(self, party_id, actor, action, *, expected_revision=None, request_id=None, **args):
@@ -395,6 +405,7 @@ class Service:
         )
         require(not any(set(users) == set(g) for g in p.groups), "이미 등록한 맞밸 그룹입니다.")
         p.groups.append(users)
+        p.team_mode = "balance"
         p.team_confirmed = False
 
     def _group_remove(self, c, p, actor, a, s, now):
@@ -484,6 +495,8 @@ class Service:
             p.ready.append(actor.id)
 
     def _reminder(self, c, p, actor, a, s, now):
+        if "reminder_minutes" in a:
+            require(a["reminder_minutes"] >= s["min_reminder_minutes"], "서버 최소 알림 간격을 확인하세요.")
         allowed = {
             "reminder_enabled",
             "reminder_minutes",
@@ -653,3 +666,20 @@ class Service:
                 if p.mention_role == role_id:
                     p.mention_role = None
                     self.save(c, p)
+
+    def record_reminder(self, party_id, message_id, channel_id):
+        with self.db.transaction() as c:
+            p = self.get(party_id, conn=c)
+            p.reminder_message_id, p.reminder_message_channel = message_id, channel_id
+            self.message_state_in(c, p)
+            c.execute(
+                insert(reminders).values(party_id=party_id, message_id=message_id, channel_id=channel_id)
+            )
+
+    def reminder_history(self, party_id):
+        with self.db.engine.connect() as c:
+            return list(c.execute(select(reminders).where(reminders.c.party_id == party_id)).mappings())
+
+    def forget_reminder(self, message_id):
+        with self.db.transaction() as c:
+            c.execute(delete(reminders).where(reminders.c.message_id == message_id))
