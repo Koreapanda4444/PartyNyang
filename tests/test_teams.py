@@ -67,3 +67,16 @@ def test_swap_respects_locks(service, host, party):
     p = service.execute(party.id, host, "team_move", user=a, team=1, swap=b)
     assert a in p.teams[1] and b in p.teams[0]
     check_teams(p)
+
+
+def test_replace_member_and_reconfirm_without_reshuffle(service, host, party):
+    fill(service, party, 4)
+    p = service.execute(party.id, host, "team_form", count=2, size=2)
+    team = next(n for n, t in enumerate(p.teams) if "4" in t)
+    service.execute(party.id, host, "team_confirm")
+    service.execute(party.id, Actor("4", "10"), "leave")
+    service.execute(party.id, Actor("5", "10"), "join")
+    service.execute(party.id, host, "team_move", user="5", team=team)
+    p = service.execute(party.id, host, "team_confirm")
+    assert "5" in p.teams[team] and p.team_confirmed
+    check_teams(p)

@@ -86,6 +86,14 @@ class Service:
         c.execute(update(parties).where(parties.c.id == p.id).values(data=p.dump()))
 
     def emit(self, c, p, kind, payload=None):
+        if kind != "promoted":
+            pending = c.execute(
+                select(outbox.c.id).where(
+                    outbox.c.party_id == p.id, outbox.c.kind == kind, outbox.c.state == "pending"
+                )
+            ).first()
+            if pending:
+                return
         c.execute(
             insert(outbox).values(
                 party_id=p.id,
@@ -277,6 +285,11 @@ class Service:
             self._team_reset(c, p, actor, {}, s, now)
         if "starts_at" in a and a["starts_at"] != p.starts_at:
             p.soon_sent_for = None
+            c.execute(
+                delete(outbox).where(
+                    outbox.c.party_id == p.id, outbox.c.kind == "soon", outbox.c.state == "pending"
+                )
+            )
             self.emit(c, p, "schedule")
         for key, value in a.items():
             setattr(p, key, value)
@@ -421,6 +434,13 @@ class Service:
         p.voice = {k: v for k, v in p.voice.items() if k == "common"}
 
     def _team_confirm(self, c, p, actor, a, s, now):
+        if p.team_stale:
+            flat = [u for team in p.teams for u in team]
+            require(
+                set(flat) == set(p.participants) and all(len(t) == p.team_size for t in p.teams),
+                "참가자가 변경되었습니다. 빈 팀 자리에 참가자를 배치하거나 재편성하세요.",
+            )
+            p.targets, p.team_stale = p.participants.copy(), False
         check_teams(p)
         p.team_confirmed = True
         self.emit(c, p, "teams")
@@ -446,10 +466,11 @@ class Service:
         user, dest = str(a["user"]), int(a["team"])
         require(0 <= dest < len(p.teams), "팀 번호를 확인하세요.")
         src = next((i for i, t in enumerate(p.teams) if user in t), None)
-        require(src is not None and src != dest, "이동할 팀원을 확인하세요.")
+        require(user in p.participants and src != dest, "이동할 참가자를 확인하세요.")
         swap = a.get("swap")
         require(user not in p.locks or p.locks[user] == dest, "고정된 팀원은 먼저 고정을 해제하세요.")
         if swap:
+            require(src is not None, "교환할 사용자는 이미 팀에 배치되어 있어야 합니다.")
             swap = str(swap)
             require(swap in p.teams[dest], "교환할 사용자가 대상 팀에 없습니다.")
             require(swap not in p.locks or p.locks[swap] == src, "교환할 팀원의 고정을 해제하세요.")
@@ -457,7 +478,8 @@ class Service:
             p.teams[src].append(swap)
         else:
             require(len(p.teams[dest]) < p.team_size, "대상 팀이 가득 찼습니다. 팀원 교환을 사용하세요.")
-        p.teams[src].remove(user)
+        if src is not None:
+            p.teams[src].remove(user)
         p.teams[dest].append(user)
         if p.team_mode == "balance":
             for group in p.groups:

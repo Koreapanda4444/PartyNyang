@@ -144,6 +144,8 @@ class Party:
         if old_members is not None and old_members != self.participants and self.teams:
             self.team_confirmed = False
             self.team_stale = True
+            self.teams = [[u for u in team if u in self.participants] for team in self.teams]
+            self.locks = {u: t for u, t in self.locks.items() if u in self.participants}
         if not self.remindable:
             self.next_reminder = None
 

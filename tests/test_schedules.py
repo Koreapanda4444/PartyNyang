@@ -49,7 +49,7 @@ def test_start_soon_and_autoclose(service, host):
     service.execute(p.id, host, "edit", starts_at=now[0] + 700)
     now[0] += 200
     service.tick()
-    assert len(events(service, "soon")) == 2
+    assert len(events(service, "soon")) == 1  # 변경 전 일정의 pending 작업은 취소된다.
 
 
 def test_restart_restores_buttons_and_state(service, host, party):
@@ -76,5 +76,5 @@ def test_full_and_ready_events_only_on_transition(service, host):
     assert len(events(service, "ready")) == 1
     service.execute(p.id, host, "capacity", capacity=2)
     service.execute(p.id, Actor("2", "10"), "join")
-    assert len(events(service, "full")) == 2
+    assert len(events(service, "full")) == 1  # 같은 pending 이벤트는 최신 상태로 합친다.
     assert service.get(p.id).ready == ["1"]
