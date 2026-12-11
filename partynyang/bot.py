@@ -26,6 +26,7 @@ class PartyNyang(commands.Bot):
             intents=intents,
             allowed_mentions=discord.AllowedMentions.none(),
             help_command=None,
+            activity=discord.Game(name="게임할 사람을 모으는 중!"),
         )
         self.service = Service(db)
         self.presenter = Presenter(self)
