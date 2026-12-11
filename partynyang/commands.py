@@ -301,4 +301,8 @@ async def games_list(i, page=0):
         + (f" · <@&{row['role_id']}>" if row["role_id"] else " · 역할 없음")
         for row in rows[page * 10 : (page + 1) * 10]
     )
-    await reply(i, text or "등록된 게임이 없습니다.", view=view)
+    result = discord.Embed(
+        title="게임 목록", description=text or "등록된 게임이 없습니다.", color=BRAND_COLOR
+    )
+    result.set_footer(text=f"{page + 1}/{max(1, (len(rows) + 9) // 10)}쪽")
+    await reply(i, embed=result, view=view)
