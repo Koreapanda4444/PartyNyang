@@ -1,0 +1,224 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections import defaultdict
+
+import discord
+from sqlalchemy import delete, select, update
+
+from .db import outbox, parties
+from .domain import Party, require
+from .interactions import party_view, reminder_view
+from .messages import embed, jump, reminder_embed
+
+log = logging.getLogger(__name__)
+EVENT_LABELS = {
+    "created": "새 모집",
+    "full": "모집 인원이 모두 모였습니다",
+    "capacity": "모집 인원 변경",
+    "schedule": "시작 시간 변경",
+    "promoted": "대기열에서 참가자로 충원되었습니다",
+    "soon": "게임 시작 임박",
+    "teams": "팀 편성이 확정되었습니다",
+    "ready": "모든 참가자가 준비했습니다",
+    "cancelled": "모집이 취소되었습니다",
+}
+
+
+class Presenter:
+    def __init__(self, bot):
+        self.bot, self.service = bot, bot.service
+        self.locks = defaultdict(asyncio.Lock)
+
+    async def channel(self, channel_id, guild_id):
+        channel = self.bot.get_channel(int(channel_id)) or await self.bot.fetch_channel(int(channel_id))
+        require(
+            getattr(channel, "guild", None) is not None and str(channel.guild.id) == guild_id,
+            "같은 서버의 채널만 사용할 수 있습니다.",
+        )
+        require(hasattr(channel, "send"), "메시지를 보낼 수 없는 채널입니다.")
+        return channel
+
+    def orphan(self, party_id):
+        with self.service.db.transaction() as c:
+            p = self.service.get(party_id, conn=c)
+            p.phase, p.accepting, p.next_reminder, p.dirty = "cancelled", False, None, False
+            p.ended_at = self.service.clock()
+            p.waiting = []
+            c.execute(update(parties).where(parties.c.id == p.id).values(data=p.dump()))
+            c.execute(delete(outbox).where(outbox.c.party_id == p.id, outbox.c.state == "pending"))
+
+    async def refresh(self, party_id):
+        async with self.locks[party_id]:
+            p = await asyncio.to_thread(self.service.get, party_id)
+            try:
+                channel = await self.channel(p.channel_id, p.guild_id)
+                if p.phase == "deleted":
+                    if p.message_id:
+                        await self.delete_message(channel, p.message_id)
+                    await self.delete_reminder(p)
+                elif p.message_id:
+                    await channel.get_partial_message(int(p.message_id)).edit(
+                        embed=embed(p), view=party_view(p), allowed_mentions=discord.AllowedMentions.none()
+                    )
+                else:
+                    # 메시지 전송 성공 직후 ID 저장 전 중단된 경우 footer로 원본을 복구한다.
+                    recovered = None
+                    async for msg in channel.history(limit=100):
+                        if (
+                            msg.author.id == self.bot.user.id
+                            and msg.embeds
+                            and msg.embeds[0].footer.text == f"PartyPingBot · {p.id}"
+                        ):
+                            recovered = msg
+                            break
+                    msg = recovered or await channel.send(
+                        embed=embed(p),
+                        view=party_view(p),
+                        allowed_mentions=discord.AllowedMentions.none(),
+                        nonce=int(p.id, 16),
+                    )
+                    await asyncio.to_thread(self.service.message_state, p.id, message_id=str(msg.id))
+                if not p.active:
+                    await self.delete_reminder(p)
+                await asyncio.to_thread(self.service.mark_clean, p.id, p.revision)
+            except discord.NotFound:
+                log.warning("원본 메시지 또는 채널이 삭제됨: %s", p.id)
+                await asyncio.to_thread(self.orphan, p.id)
+            except discord.Forbidden:
+                log.warning("원본 메시지 접근 권한 없음: %s", p.id)
+                # dirty를 유지하여 권한이 복구되면 다시 갱신한다.
+            except discord.HTTPException:
+                log.exception("모집 메시지 갱신 실패: %s", p.id)
+
+    async def delete_message(self, channel, message_id):
+        try:
+            await channel.get_partial_message(int(message_id)).delete()
+        except discord.NotFound:
+            pass
+
+    async def delete_reminder(self, p):
+        if not p.reminder_message_id or not p.reminder_message_channel:
+            return
+        try:
+            channel = await self.channel(p.reminder_message_channel, p.guild_id)
+            await self.delete_message(channel, p.reminder_message_id)
+        except (discord.NotFound, discord.Forbidden):
+            log.warning("이전 리마인더 삭제 불가: %s", p.id)
+            return
+        await asyncio.to_thread(
+            self.service.message_state, p.id, reminder_message_id=None, reminder_message_channel=None
+        )
+
+    async def send_event(self, row):
+        p = await asyncio.to_thread(self.service.get, row["party_id"])
+        kind, payload = row["kind"], row["payload"]
+        s = await asyncio.to_thread(self.service.settings, p.guild_id)
+        if p.phase == "deleted" or (not p.active and kind != "cancelled"):
+            return
+        if kind == "reminder" and not p.remindable:
+            return
+        if kind == "full" and len(p.participants) < p.capacity:
+            return
+        if kind == "ready" and (
+            not p.ready_active or not p.participants or set(p.ready) != set(p.participants)
+        ):
+            return
+        if kind == "soon" and (p.phase != "lobby" or not p.starts_at or p.starts_at <= self.service.clock()):
+            return
+        if kind != "reminder" and (not s["events"].get(kind, True) or not p.events.get(kind, True)):
+            return
+        target = (
+            (p.reminder_channel if kind == "reminder" else None) or s["notification_channel"] or p.channel_id
+        )
+        try:
+            channel = await self.channel(target, p.guild_id)
+        except discord.NotFound:
+            channel = await self.channel(p.channel_id, p.guild_id)
+        role = p.mention_role if kind == "created" or (kind == "reminder" and p.repeat_mentions) else None
+        if kind == "reminder":
+            if p.delete_previous:
+                await self.delete_reminder(p)
+            msg = await channel.send(
+                content=f"<@&{role}>" if role else None,
+                embed=reminder_embed(p),
+                view=reminder_view(p),
+                allowed_mentions=discord.AllowedMentions(
+                    everyone=False, users=False, roles=[discord.Object(int(role))] if role else False
+                ),
+                nonce=row["id"],
+            )
+            await asyncio.to_thread(
+                self.service.message_state,
+                p.id,
+                reminder_message_id=str(msg.id),
+                reminder_message_channel=str(channel.id),
+            )
+            return
+        users = (
+            payload.get("users", [])
+            if kind == "promoted"
+            else p.participants + p.deputies + ([p.leader] if p.leader else [])
+        )
+        if kind == "created":
+            users = []
+        users = list(dict.fromkeys(users))
+        text = f"**{EVENT_LABELS.get(kind, kind)}** · {discord.utils.escape_markdown(p.title)}"
+        if p.message_id:
+            text += f"\n{jump(p)}"
+        if kind == "schedule":
+            from .messages import stamp
+
+            text += f"\n새 시작 시간: {stamp(p.starts_at)}"
+        if kind == "capacity":
+            text += f"\n모집 정원: {p.capacity}명"
+        # 메시지 2000자 제한, 멘션 허용 대상도 Discord의 최대 100명 이하로 분할한다.
+        for start in range(0, max(1, len(users)), 50):
+            chunk = users[start : start + 50]
+            mentions = " ".join(f"<@{u}>" for u in chunk)
+            if role and start == 0:
+                mentions += f" <@&{role}>"
+            await channel.send(
+                text + ("\n" + mentions if mentions else ""),
+                allowed_mentions=discord.AllowedMentions(
+                    everyone=False,
+                    users=[discord.Object(int(u)) for u in chunk],
+                    roles=[discord.Object(int(role))] if role else False,
+                ),
+                nonce=row["id"] * 1000 + start,
+            )
+
+    async def drain(self):
+        for _ in range(50):
+            row = await asyncio.to_thread(self.service.claim_event)
+            if row is None:
+                return
+            state = "done"
+            try:
+                async with self.locks[row["party_id"]]:
+                    await self.send_event(row)
+            except (discord.Forbidden, discord.NotFound):
+                state = "failed"
+                log.exception("알림 대상에 접근할 수 없습니다: %s", row["id"])
+            except Exception:
+                # 네트워크 단절은 Discord가 수신했는지 불명확하므로 무조건 재전송하지 않는다.
+                state = "uncertain"
+                log.exception("알림 전송 결과 불명확: %s", row["id"])
+            await asyncio.to_thread(self.service.finish_event, row["id"], state)
+
+    async def tick(self):
+        await asyncio.to_thread(self.service.tick)
+        for p in await asyncio.to_thread(self.service.list):
+            if p.dirty:
+                await self.refresh(p.id)
+        # 삭제 모집은 일반 목록에서 제외되므로 별도로 전송 정리한다.
+        with self.service.db.engine.connect() as c:
+            deleted = [
+                Party.load(d)
+                for d in c.execute(select(parties.c.data)).scalars()
+                if d["phase"] == "deleted" and d["dirty"]
+            ]
+        for p in deleted:
+            await self.refresh(p.id)
+        await self.drain()
