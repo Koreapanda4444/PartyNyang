@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import random
 import re
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -129,6 +130,7 @@ class Party:
     team_mode: str = "random"
     team_confirmed: bool = False
     team_stale: bool = False
+    reroll_repeated: bool = False
     voice: dict[str, str] = field(default_factory=dict)
     ready_active: bool = False
     ready: list[str] = field(default_factory=list)
@@ -250,7 +252,9 @@ def validate_party(p: Party, settings):
     require(len(p.participants) <= p.capacity, "정원을 초과했습니다.")
 
 
-def form_teams(p: Party, count: int, size: int, targets: list[str], mode: str):
+def form_teams(
+    p: Party, count: int, size: int, targets: list[str], mode: str, *, _budget=None, _deadline=None
+):
     require(2 <= count <= 25 and 1 <= size <= 250, "팀 개수는 2~25, 팀당 인원은 1~250명입니다.")
     require(
         len(set(targets)) == len(targets) and set(targets) <= set(p.participants),
@@ -285,12 +289,11 @@ def form_teams(p: Party, count: int, size: int, targets: list[str], mode: str):
     constrained = [u for u in targets if u not in assigned and neighbors[u]]
     random.shuffle(constrained)
     constrained.sort(key=lambda u: len(neighbors[u]), reverse=True)
-    budget = 100000
+    budget = _budget if _budget is not None else [100000]
 
     def place(index):
-        nonlocal budget
-        budget -= 1
-        if budget < 0:
+        budget[0] -= 1
+        if budget[0] < 0 or (_deadline is not None and time.monotonic() >= _deadline):
             raise RuleError(
                 "조건 탐색 한도를 초과했습니다. 그룹 또는 고정 조건을 단순화하고 다시 시도하세요."
             )
@@ -348,3 +351,29 @@ def has_confirmed_teams(p):
     except RuleError:
         return False
     return True
+
+
+def team_signature(teams, *, labelled=False):
+    return (
+        tuple(frozenset(team) for team in teams) if labelled else frozenset(frozenset(team) for team in teams)
+    )
+
+
+def reroll_teams(p, count, size, targets, mode):
+    deadline = time.monotonic() + 0.5
+    budget = [100000]
+    original = team_signature(p.teams, labelled=bool(p.locks))
+    candidate = None
+    for _ in range(24):
+        try:
+            teams = form_teams(p, count, size, targets, mode, _budget=budget, _deadline=deadline)
+        except RuleError:
+            if candidate is None:
+                raise
+            break
+        if not p.teams or team_signature(teams, labelled=bool(p.locks)) != original:
+            return teams, False
+        candidate = teams
+        if time.monotonic() >= deadline:
+            break
+    return candidate, True

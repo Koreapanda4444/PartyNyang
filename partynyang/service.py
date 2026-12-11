@@ -11,8 +11,8 @@ from .domain import (
     Party,
     check_teams,
     default_settings,
-    form_teams,
     require,
+    reroll_teams,
     validate_party,
     validate_settings,
 )
@@ -486,7 +486,7 @@ class Service:
         size = int(a.get("size", p.team_size or max(1, len(p.participants) // count)))
         mode = a.get("mode", p.team_mode)
         targets = a.get("targets", p.participants)
-        teams = form_teams(p, count, size, targets, mode)
+        teams, p.reroll_repeated = reroll_teams(p, count, size, targets, mode)
         p.teams, p.targets, p.team_size, p.team_mode = teams, list(targets), size, mode
         p.team_names = (p.team_names + [f"{i + 1}팀" for i in range(len(p.team_names), count)])[:count]
         p.team_confirmed, p.team_stale = False, False
@@ -532,6 +532,7 @@ class Service:
         p.teams, p.team_names, p.targets, p.groups, p.locks = [], [], [], [], {}
         p.team_confirmed, p.team_stale = False, False
         p.team_size = 0
+        p.reroll_repeated = False
         p.voice = {k: v for k, v in p.voice.items() if k == "common"}
 
     def _team_confirm(self, c, p, actor, a, s, now):

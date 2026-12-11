@@ -42,8 +42,13 @@ async def open_teams(i, p, page=0):
                 Form(j, "자동 팀 편성" if action == "random" else "맞밸 팀 편성", fields, submit)
             )
         elif action == "reroll":
-            await perform(j, p.id, "team_form", targets=latest.targets or latest.participants)
-            await reply(j, "조건을 유지하여 팀 미리보기를 갱신했습니다.")
+            result = await perform(j, p.id, "team_form", targets=latest.targets or latest.participants)
+            await reply(
+                j,
+                "탐색 범위에서 다른 조합을 찾지 못해 동일한 편성입니다."
+                if result.reroll_repeated
+                else "조건을 유지하여 다른 조합으로 재편성했습니다.",
+            )
         elif action == "groups":
             await groups_screen(j, latest)
         elif action in {"swap", "move", "lock", "unlock"}:
@@ -180,10 +185,10 @@ async def choose_team(i, p, callback, common=False):
 async def groups_screen(i, p, page=0, selected=None):
     view = Menu(i, p.id)
     management_tabs(view, p, "teams")
-    pages = max(1, (len(p.groups) + 7) // 8)
+    pages = max(1, (len(p.groups) + 3) // 4)
     page = min(max(0, page), pages - 1)
-    first = page * 8
-    shown = p.groups[first : first + 8]
+    first = page * 4
+    shown = p.groups[first : first + 4]
     if shown:
 
         async def pick(j, value):
