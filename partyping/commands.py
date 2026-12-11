@@ -237,9 +237,9 @@ async def listing(i, *, mine=False, moderate=False, page=0):
         if channel and channel.permissions_for(i.user).view_channel:
             visible.append(p)
     parties = sorted(visible, key=lambda p: p.created_at, reverse=True)
-    page_count = max(1, (len(parties) + 9) // 10)
+    page_count = max(1, (len(parties) + 4) // 5)
     page = min(max(page, 0), page_count - 1)
-    shown = parties[page * 10 : (page + 1) * 10]
+    shown = parties[page * 5 : (page + 1) * 5]
     view = Menu(i)
     lines = []
     for p in shown:

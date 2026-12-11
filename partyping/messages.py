@@ -86,6 +86,11 @@ def embed(p: Party):
             name="진행 기록", value=f"실제 시작 {stamp(p.started_at)}\n종료 {stamp(p.ended_at)}", inline=False
         )
     result.set_footer(text=f"PartyPingBot · {p.id}")
+    if len(result) > 5900:
+        overflow = len(result) - 5900
+        result.description = (result.description or "")[
+            : max(0, len(result.description or "") - overflow - 24)
+        ] + "\n… 자세한 명단은 전체 명단에서 확인"
     return result
 
 

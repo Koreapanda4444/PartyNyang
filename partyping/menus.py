@@ -248,14 +248,8 @@ async def roster(i, p, page=0):
                     + names(team[start : start + 40], 1500)
                 )
     if p.groups:
-        for start in range(0, len(p.groups), 10):
-            pages.append(
-                "**맞밸 그룹**\n"
-                + "\n".join(
-                    f"{idx + 1}. " + " ↔ ".join(f"<@{u}>" for u in g)
-                    for idx, g in enumerate(p.groups[start : start + 10], start)
-                )
-            )
+        for idx, group in enumerate(p.groups):
+            pages.append("**맞밸 그룹 " + str(idx + 1) + "**\n" + " ↔ ".join(f"<@{u}>" for u in group))
     page = max(0, min(page, len(pages) - 1))
     view = Menu(i)
 

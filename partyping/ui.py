@@ -63,7 +63,7 @@ class Form(discord.ui.Modal):
         for key, label, default, required, max_length in fields:
             field = discord.ui.TextInput(
                 label=label,
-                default=str(default or ""),
+                default=str(default if default is not None else ""),
                 required=required,
                 max_length=max_length,
                 style=discord.TextStyle.paragraph if max_length > 200 else discord.TextStyle.short,
@@ -104,9 +104,13 @@ async def user_pick(interaction, p, title, callback, minimum=1, maximum=1):
 
     async def chosen(i):
         users = [str(u.id) for u in item.values]
-        # UserSelect가 반환하는 사용자도 여전히 서버 멤버인지 REST로 확인한다.
+        # Discord가 반환한 현재 서버의 멤버 데이터로 확인하여 모달 응답을 지연시키지 않는다.
         for user in users:
-            member = await i.guild.fetch_member(int(user))
+            member = next(u for u in item.values if str(u.id) == user)
+            require(
+                isinstance(member, discord.Member) and member.guild.id == i.guild.id,
+                "서버 멤버를 선택하세요.",
+            )
             require(not member.bot, "봇은 게임 참가자로 지정할 수 없습니다.")
         await callback(i, users)
 
