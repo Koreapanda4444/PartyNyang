@@ -509,6 +509,25 @@ class Service:
         p.groups.pop(index)
         p.team_confirmed = False
 
+    def _group_edit(self, c, p, actor, a, s, now):
+        index = int(a["index"])
+        users = list(map(str, a["users"]))
+        require(0 <= index < len(p.groups), "맞밸 그룹이 변경되었습니다. 새로고침하세요.")
+        require(
+            2 <= len(users) <= 25 and len(set(users)) == len(users) and set(users) <= set(p.participants),
+            "현재 참가자 2~25명을 중복 없이 선택하세요.",
+        )
+        require(
+            not any(i != index and set(g) == set(users) for i, g in enumerate(p.groups)),
+            "동일한 맞밸 그룹이 이미 있습니다.",
+        )
+        p.groups[index] = users
+        p.team_confirmed = False
+
+    def _group_clear(self, c, p, actor, a, s, now):
+        p.groups = []
+        p.team_confirmed = False
+
     def _team_reset(self, c, p, actor, a, s, now):
         p.teams, p.team_names, p.targets, p.groups, p.locks = [], [], [], [], {}
         p.team_confirmed, p.team_stale = False, False

@@ -262,6 +262,23 @@ class Panel:
 
     async def note(self, interaction, text, *, error=False):
         self.notice = clipped(text, 450)
+        if (
+            not error
+            and self.current
+            and self.current.callback.__name__
+            in {"user_pick", "role_pick", "channel_pick", "choose_team", "transfer_confirmation"}
+        ):
+            while self.history:
+                target = self.history.pop()
+                if target.callback.__name__ not in {
+                    "user_pick",
+                    "role_pick",
+                    "channel_pick",
+                    "choose_team",
+                    "transfer_confirmation",
+                }:
+                    self.current = target
+                    break
         if error and self.good_frame:
             self.current = self.good_frame
         if error and self.view:

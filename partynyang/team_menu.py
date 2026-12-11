@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import discord
+
 from .domain import require
 from .interactions import perform, reply
 from .menus import current, management_tabs
@@ -42,15 +44,8 @@ async def open_teams(i, p, page=0):
         elif action == "reroll":
             await perform(j, p.id, "team_form", targets=latest.targets or latest.participants)
             await reply(j, "조건을 유지하여 팀 미리보기를 갱신했습니다.")
-        elif action == "group_add":
-
-            async def picked(k, users):
-                await perform(k, p.id, "group_add", users=users)
-                await reply(k, "맞밸 그룹을 추가했습니다. 맞밸 편성 또는 조건 유지 재편성을 실행하세요.")
-
-            await user_pick(j, latest, "서로 다른 팀에 배치할 참가자", picked, minimum=2, maximum=25)
-        elif action == "group_remove":
-            await group_removal(j, latest)
+        elif action == "groups":
+            await groups_screen(j, latest)
         elif action in {"swap", "move", "lock", "unlock"}:
 
             async def picked(k, users):
@@ -127,9 +122,7 @@ async def open_teams(i, p, page=0):
         elif action == "preview":
             await open_teams(j, latest, page)
 
-    options = [("random", "자동 무작위 편성"), ("balance", "맞밸 편성"), ("group_add", "맞밸 그룹 추가")]
-    if p.groups:
-        options.append(("group_remove", "맞밸 그룹 제거"))
+    options = [("random", "자동 무작위 편성"), ("balance", "맞밸 편성"), ("groups", "맞밸 그룹 조회·수정")]
     if p.teams:
         options += [
             ("preview", "미리보기"),
@@ -184,29 +177,77 @@ async def choose_team(i, p, callback, common=False):
 
 
 @screen("맞밸 그룹")
-async def group_removal(i, p, page=0):
-    require(bool(p.groups), "등록된 맞밸 그룹이 없습니다.")
+async def groups_screen(i, p, page=0, selected=None):
     view = Menu(i, p.id)
+    management_tabs(view, p, "teams")
+    pages = max(1, (len(p.groups) + 7) // 8)
+    page = min(max(0, page), pages - 1)
+    first = page * 8
+    shown = p.groups[first : first + 8]
+    if shown:
 
-    async def selected(j, index):
-        await perform(j, p.id, "group_remove", index=int(index), expected_revision=p.revision)
-        await reply(j, "맞밸 그룹을 제거했습니다.")
+        async def pick(j, value):
+            await groups_screen(j, await current(j, p.id), page, int(value))
 
-    view.select(
-        [
-            (str(idx), f"{idx + 1}번 그룹 ({len(g)}명)")
-            for idx, g in enumerate(p.groups[page * 25 : (page + 1) * 25], page * 25)
-        ],
-        selected,
-    )
-    if (page + 1) * 25 < len(p.groups):
+        view.select(
+            [(str(n), f"{n + 1}번 그룹 · {len(g)}명") for n, g in enumerate(shown, first)],
+            pick,
+            "수정할 그룹",
+        )
+
+    async def add(j):
+        async def chosen(k, users):
+            await perform(k, p.id, "group_add", users=users)
+            await reply(k, "맞밸 그룹을 추가했습니다.")
+
+        await user_pick(j, p, "서로 다른 팀에 배치할 참가자", chosen, minimum=2, maximum=25)
+
+    view.button("그룹 추가", add, style=discord.ButtonStyle.success)
+    if selected is not None and 0 <= selected < len(p.groups):
+
+        async def edit(j):
+            async def chosen(k, users):
+                await perform(
+                    k, p.id, "group_edit", index=selected, users=users, expected_revision=p.revision
+                )
+                await reply(k, "맞밸 그룹을 수정했습니다.")
+
+            await user_pick(j, p, f"{selected + 1}번 그룹의 새 참가자", chosen, minimum=2, maximum=25)
+
+        async def remove(j):
+            await perform(j, p.id, "group_remove", index=selected, expected_revision=p.revision)
+            await reply(j, "맞밸 그룹을 삭제했습니다.")
+
+        view.button("선택 그룹 수정", edit)
+        view.button("선택 그룹 삭제", remove, style=discord.ButtonStyle.danger)
+    if p.groups:
+
+        async def clear(j):
+            await confirm(j, p, "group_clear", "맞밸 그룹을 모두 초기화할까요? 팀 고정은 유지됩니다.")
+
+        view.button("모든 그룹 초기화", clear, style=discord.ButtonStyle.danger)
+    if page:
+
+        async def previous(j):
+            await groups_screen(j, await current(j, p.id), page - 1)
+
+        view.button("이전 그룹", previous)
+    if page + 1 < pages:
 
         async def following(j):
-            await group_removal(j, p, page + 1)
+            await groups_screen(j, await current(j, p.id), page + 1)
 
-        view.button("다음", following)
-    text = "\n".join(
-        f"{idx + 1}. " + " ↔ ".join(f"<@{u}>" for u in g)
-        for idx, g in enumerate(p.groups[page * 25 : (page + 1) * 25], page * 25)
+        view.button("다음 그룹", following)
+    lines = [
+        f"## {n + 1}번 그룹"
+        + (" · 선택됨" if n == selected else "")
+        + "\n"
+        + " ↔ ".join(f"<@{u}>" for u in g)
+        for n, g in enumerate(shown, first)
+    ]
+    await reply(
+        i,
+        ("\n\n".join(lines) or "아직 맞밸 그룹이 없습니다.")
+        + f"\n\n{page + 1}/{pages}쪽 · 그룹 구성원은 서로 다른 팀에 배치됩니다.",
+        view=view,
     )
-    await reply(i, text[:1850], view=view)
