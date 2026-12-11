@@ -30,25 +30,27 @@ def safe_subscription_role(role, me):
         not role.is_default() and not role.managed and role < me.top_role,
         "봇이 부여할 수 있는 일반 역할을 선택하세요.",
     )
-    perms = role.permissions
-    require(
-        not any(
-            [
-                perms.administrator,
-                perms.manage_guild,
-                perms.manage_roles,
-                perms.manage_channels,
-                perms.manage_webhooks,
-                perms.ban_members,
-                perms.kick_members,
-                perms.moderate_members,
-                perms.mention_everyone,
-                perms.manage_messages,
-                perms.move_members,
-            ]
-        ),
-        "관리 권한이 있는 역할은 알림 구독 역할로 사용할 수 없습니다.",
-    )
+    dangerous = {
+        "administrator",
+        "ban_members",
+        "kick_members",
+        "moderate_members",
+        "mention_everyone",
+        "move_members",
+        "mute_members",
+        "deafen_members",
+        "view_audit_log",
+        "pin_messages",
+        "bypass_slowmode",
+    }
+
+    def privileged(permissions):
+        return any(value and (name.startswith("manage_") or name in dangerous) for name, value in permissions)
+
+    require(not privileged(role.permissions), "관리 권한이 있는 역할은 알림 구독 역할로 사용할 수 없습니다.")
+    for channel in role.guild.channels:
+        allow, deny = channel.overwrites_for(role).pair()
+        require(not privileged(allow), "채널 관리 권한을 부여하는 역할은 알림 구독에 사용할 수 없습니다.")
 
 
 async def reminder_menu(i, p):

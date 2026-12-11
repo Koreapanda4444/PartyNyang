@@ -129,6 +129,7 @@ async def channel_pick(interaction, p, title, callback, *, voice=True, maximum=1
     )
 
     async def chosen(i):
+        await i.response.defer(ephemeral=True, thinking=True)
         channels = []
         for value in item.values:
             channel = i.guild.get_channel(value.id) or await i.guild.fetch_channel(value.id)

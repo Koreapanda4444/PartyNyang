@@ -20,6 +20,8 @@ async def get_voice(interaction, channel_id):
 
 
 async def voice_links(i, p):
+    if not i.response.is_done():
+        await i.response.defer(ephemeral=True, thinking=True)
     require(p.active, "종료된 모집입니다.")
     view = Menu(i)
     inaccessible = 0

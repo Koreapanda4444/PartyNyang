@@ -47,7 +47,8 @@ async def report_error(interaction, error):
 
 
 async def perform(interaction, party_id, action, **args):
-    await interaction.response.defer(ephemeral=True, thinking=True)
+    if not interaction.response.is_done():
+        await interaction.response.defer(ephemeral=True, thinking=True)
     bot = interaction.client
     async with bot.presenter.locks[party_id]:
         p = await asyncio.to_thread(
