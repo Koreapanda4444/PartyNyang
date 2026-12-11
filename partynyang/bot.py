@@ -42,7 +42,7 @@ class PartyNyang(commands.Bot):
         self.worker.start()
 
     async def on_ready(self):
-        log.info("로그인 완료: %s · 서버 %d개", self.user, len(self.guilds))
+        log.info("파티냥 로그인 완료: %s · 서버 %d개", self.user, len(self.guilds))
 
     @tasks.loop(seconds=10, reconnect=True)
     async def worker(self):

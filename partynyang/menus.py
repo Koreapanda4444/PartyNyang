@@ -243,7 +243,11 @@ async def roster(i, p, page=0):
     for title, users in [("참가자", p.participants), ("대기자", p.waiting)]:
         for start in range(0, max(1, len(users)), 40):
             pages.append(
-                f"**{title} {start + 1}~{min(start + 40, len(users))}**\n"
+                (
+                    f"**{title} {start + 1}~{min(start + 40, len(users))}**\n"
+                    if users
+                    else f"**{title} 0명**\n없음"
+                )
                 + "\n".join(f"{idx + 1}. <@{u}>" for idx, u in enumerate(users[start : start + 40], start))
             )
     if p.teams:

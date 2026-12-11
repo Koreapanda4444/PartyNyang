@@ -9,7 +9,7 @@ from discord.ext import commands
 from .domain import parse_time, require
 from .interactions import actor, reply, report_error
 from .menus import open_party_menu
-from .messages import jump, stamp
+from .messages import BRAND_COLOR, jump, stamp
 from .reminder_menu import safe_subscription_role
 from .settings_menu import channels_menu, settings_menu
 from .ui import Menu
@@ -211,7 +211,7 @@ class Commands(commands.Cog):
     async def help(self, i: discord.Interaction):
         await reply(
             i,
-            "**PartyNyang 사용법**\n"
+            "**파티냥 사용법**\n"
             "`/모집 게임 제목 인원`으로 모집을 만드세요. 시간은 `YYYY-MM-DD HH:MM` 한국 시간으로 입력합니다.\n"
             "참가하기를 누르면 참가하고, 만석이면 대기열에 들어갑니다. 빈자리는 대기 순서대로 충원됩니다.\n"
             "모집장도 참가하기 버튼으로 게임 참가 여부를 정합니다.\n"
@@ -274,6 +274,7 @@ async def listing(i, *, mine=False, moderate=False, page=0):
 
     result = discord.Embed(
         title="내 모집" if mine else "현재 모집",
+        color=BRAND_COLOR,
         description="\n\n".join(lines) or "해당하는 모집이 없습니다.",
     )
     result.set_footer(text=f"{page + 1}/{page_count}쪽")

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import discord
 
 from .domain import EVENTS, require
@@ -109,8 +111,12 @@ async def reminder_menu(i, p):
         ],
         selected,
     )
+    role = await asyncio.to_thread(i.client.service.effective_role, p)
+    source = {"auto": "게임 기본 역할", "custom": "직접 지정", "legacy": "기존 설정"}[p.mention_role_source]
+    role_text = f"<@&{role}>" if role else "멘션 안 함"
     await reply(
         i,
+        f"알림 대상: {role_text} · {source}\n"
         f"주기적 알림 {'켜짐' if p.reminder_enabled else '꺼짐'} · {p.reminder_minutes}분\n"
         f"이전 알림 자동 삭제 {'켜짐' if p.delete_previous else '꺼짐'} · 반복 역할 멘션 {'켜짐' if p.repeat_mentions else '꺼짐'}",
         view=view,
@@ -146,8 +152,6 @@ async def interval_menu(i, p):
 
 
 async def event_menu(i, p=None):
-    import asyncio
-
     from .interactions import actor
 
     service = i.client.service

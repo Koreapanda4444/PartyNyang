@@ -126,7 +126,7 @@ async def move_members(i, p):
             if member.voice.channel.id == channel.id:
                 skipped.append(user)
                 continue
-            await member.move_to(channel, reason=f"PartyNyang 모집 {p.id}")
+            await member.move_to(channel, reason=f"파티냥 모집 {p.id}")
             moved.append(user)
         except (discord.HTTPException, ValueError) as exc:
             failed.append(f"<@{user}>: {str(exc)[:100]}")

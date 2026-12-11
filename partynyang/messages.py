@@ -4,6 +4,8 @@ import discord
 
 from .domain import Party, has_confirmed_teams
 
+BRAND_COLOR = 0x8B5CF6
+
 
 def stamp(value):
     return f"<t:{int(value)}:f>" if value else "미정"
@@ -25,7 +27,7 @@ def team_text(p, limit=1600):
     lines = []
     for i, team in enumerate(p.teams):
         label = discord.utils.escape_markdown(p.team_names[i])
-        line = f"**{label}**: " + ", ".join(f"<@{u}>" + (" 📌" if u in p.locks else "") for u in team)
+        line = f"**{label}**: " + ", ".join(f"<@{u}>" + (" (고정)" if u in p.locks else "") for u in team)
         if len("\n".join(lines + [line])) > limit:
             lines.append("나머지 팀은 전체 명단에서 확인하세요.")
             break
@@ -40,7 +42,7 @@ def jump(p):
 
 
 def embed(p: Party):
-    color = 0x5865F2 if p.active else 0x747F8D
+    color = {"ended": 0x64748B, "cancelled": 0xC75B7A, "deleted": 0x64748B}.get(p.phase, BRAND_COLOR)
     result = discord.Embed(
         title=discord.utils.escape_markdown(p.title),
         description=discord.utils.escape_markdown(p.description),
@@ -103,14 +105,14 @@ def reminder_embed(p):
     result = discord.Embed(
         title=f"{discord.utils.escape_markdown(p.game)} · 모집 알림",
         description=discord.utils.escape_markdown(p.title),
-        color=0x5865F2,
+        color=BRAND_COLOR,
     )
     result.add_field(
         name="참가 인원",
         value=f"{len(p.participants)}/{p.capacity}명 · 남은 자리 {p.capacity - len(p.participants)}명",
     )
     result.add_field(name="시작", value=stamp(p.starts_at))
-    result.set_footer(text=f"원본 모집 · {p.id}")
+    result.set_footer(text=f"파티냥 · 모집 알림 · {p.id}")
     return result
 
 
