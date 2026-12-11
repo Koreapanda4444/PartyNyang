@@ -10,6 +10,7 @@ from discord.ext import commands, tasks
 from .catalog import Portal
 from .commands import Commands
 from .interactions import ActionButton
+from .panels import PanelStore, handle_panel_interaction
 from .presenter import Presenter
 from .service import Service
 
@@ -28,6 +29,7 @@ class PartyNyang(commands.Bot):
         )
         self.service = Service(db)
         self.presenter = Presenter(self)
+        self.panels = PanelStore(self)
         self._restored_members = False
 
     async def setup_hook(self):
@@ -51,6 +53,7 @@ class PartyNyang(commands.Bot):
             if not self._restored_members:
                 await self.reconcile_members()
                 self._restored_members = True
+            self.panels.prune()
             await self.presenter.tick()
         except Exception:
             log.exception("모집 복구·예약 작업 실패. 다음 주기에 재시도합니다.")
@@ -76,6 +79,12 @@ class PartyNyang(commands.Bot):
                     except discord.Forbidden:
                         log.warning("서버 멤버 복구 조회 권한 없음: %s", guild.id)
                         break
+
+    async def on_interaction(self, interaction):
+        try:
+            await handle_panel_interaction(interaction)
+        except discord.HTTPException:
+            log.debug("만료된 상호작용 안내를 전송할 수 없습니다.")
 
     async def on_member_remove(self, member):
         await asyncio.to_thread(self.service.member_departed, str(member.guild.id), str(member.id))

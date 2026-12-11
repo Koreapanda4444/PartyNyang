@@ -101,6 +101,8 @@ class Menu(Card):
 
     async def interaction_check(self, interaction):
         try:
+            if extras(interaction).get("panel_expired_handled"):
+                return False
             require(interaction.user.id == self.owner, "이 메뉴를 연 사용자만 조작할 수 있습니다.")
             require(
                 not self.panel.closed and (self.panel.view is None or self.panel.view is self),
@@ -150,7 +152,12 @@ class Menu(Card):
 
 class Form(discord.ui.Modal):
     def __init__(self, interaction, title, fields, callback):
-        super().__init__(title=title, timeout=600)
+        panel = session(interaction)
+        super().__init__(
+            title=title,
+            timeout=600,
+            **({"custom_id": f"pn:modal:{panel.id}:{panel.sequence}"} if panel else {}),
+        )
         self.owner, self.submit = interaction.user.id, callback
         self.panel = session(interaction)
         self.return_frame = self.panel.current if self.panel else None
@@ -174,6 +181,8 @@ class Form(discord.ui.Modal):
             self.add_item(field)
 
     async def on_submit(self, interaction):
+        if extras(interaction).get("panel_expired_handled"):
+            return
         require(interaction.user.id == self.owner, "이 입력 창을 연 사용자만 제출할 수 있습니다.")
         if self.panel:
             require(not self.panel.closed, "이 패널은 만료되었습니다. 다시 열어 주세요.")
@@ -200,7 +209,9 @@ async def confirm(interaction, p, action, label, **args):
             session(i).current = session(i).history.pop()
         await reply(i, "작업을 취소했습니다.")
 
-    view.button("확인", yes, style=discord.ButtonStyle.danger)
+    view.button(
+        "확인", yes, style=discord.ButtonStyle.success if action == "start" else discord.ButtonStyle.danger
+    )
     view.button("돌아가기", no)
     await reply(interaction, label, view=view)
 

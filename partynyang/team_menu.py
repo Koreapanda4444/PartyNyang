@@ -122,7 +122,7 @@ async def open_teams(i, p, page=0):
         elif action == "reset":
             await confirm(j, latest, "team_reset", "팀 편성·맞밸 그룹·고정 정보를 초기화합니다.")
         elif action == "confirm":
-            await perform(j, p.id, "team_confirm")
+            await perform(j, p.id, "team_confirm", expected_revision=p.revision)
             await reply(j, "팀 편성을 확정했습니다.")
         elif action == "preview":
             await open_teams(j, latest, page)

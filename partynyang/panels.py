@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from functools import wraps
 
 import discord
+from aiohttp import ClientError
 
 from .components import Card, clipped
 from .domain import Party, require
@@ -69,7 +70,13 @@ class Frame:
             ]
         )
         extras(interaction)["panel_refresh"] = True
-        return await self.callback(interaction, *args, **self.kwargs)
+        kwargs = {
+            k: await asyncio.to_thread(service.get, v.id, str(interaction.guild_id))
+            if isinstance(v, Party)
+            else v
+            for k, v in self.kwargs.items()
+        }
+        return await self.callback(interaction, *args, **kwargs)
 
 
 def screen(title):
@@ -79,6 +86,8 @@ def screen(title):
             current = session(interaction)
             if current is None or current.closed:
                 scope = callback.__name__
+                if scope == "browse":
+                    scope += ":" + kwargs.get("kind", "all")
                 for arg in args:
                     if isinstance(arg, Party):
                         scope = "party:" + arg.id
@@ -87,6 +96,9 @@ def screen(title):
                         scope = "party:" + arg
                         break
                 current = store(interaction.client).acquire(interaction, scope)
+                current.current = None
+                current.history.clear()
+                current.home = None
             extras(interaction)["panel"] = current
             frame = Frame(wrapped, args, kwargs, title)
             current.enter(frame, remember=not extras(interaction).pop("panel_refresh", False))
@@ -108,6 +120,10 @@ class PanelStore:
         old = self.sessions.get(self.keys.get(key))
         if old and not old.closed and time.monotonic() - old.touched < 600:
             return old
+        if old:
+            old.closed = True
+            if old.view:
+                old.view.stop()
         current = Panel(self, key)
         self.sessions[current.id] = current
         self.keys[key] = current.id
@@ -115,6 +131,11 @@ class PanelStore:
         return current
 
     def prune(self):
+        if len(self.sessions) > 512:
+            for item in sorted(self.sessions.values(), key=lambda p: p.touched)[: len(self.sessions) - 512]:
+                item.closed = True
+                if item.view:
+                    item.view.stop()
         for sid, item in list(self.sessions.items()):
             if time.monotonic() - item.touched > 900 or item.closed:
                 self.sessions.pop(sid, None)
@@ -160,6 +181,10 @@ class Panel:
             "이 패널을 연 사용자만 조작할 수 있습니다.",
         )
         async with self.lock:
+            if self.view and view.generation < self.view.generation:
+                self.current = self.good_frame
+                await acknowledge(interaction)
+                return
             view.compose(content, self.notice)
             payload = dict(
                 content=None,
@@ -253,7 +278,7 @@ class Panel:
         try:
             if self.remover:
                 await self.remover()
-        except (discord.NotFound, discord.Forbidden):
+        except (discord.HTTPException, OSError, ClientError):
             try:
                 if self.editor:
                     await self.editor(
@@ -261,5 +286,32 @@ class Panel:
                         embeds=[],
                         view=Card("닫힌 패널").text("명령어나 원본 모집에서 다시 열 수 있습니다."),
                     )
-            except (discord.NotFound, discord.Forbidden):
+            except (discord.HTTPException, OSError, ClientError):
                 pass
+
+
+async def handle_panel_interaction(interaction):
+    identifier = (interaction.data or {}).get("custom_id", "")
+    if not identifier.startswith(("pn:panel:", "pn:modal:")):
+        return
+    parts = identifier.split(":")
+    registry = store(interaction.client)
+    current = registry.sessions.get(parts[2]) if len(parts) > 2 else None
+    stale = current is None or current.closed
+    if current and identifier.startswith("pn:panel:"):
+        stale = stale or current.view is None or str(current.view.generation) != parts[3]
+    if not stale:
+        return
+    if extras(interaction).get("panel_expired_handled"):
+        return
+    extras(interaction)["panel_expired_handled"] = True
+    if current and not current.closed and current.owner == interaction.user.id:
+        extras(interaction)["panel"] = current
+        await current.note(interaction, "화면이 변경되었습니다. 최신 화면에서 다시 선택하세요.", error=True)
+    else:
+        from .interactions import reply
+
+        await reply(
+            interaction,
+            view=Card("만료된 패널").text("원본 모집의 관리 버튼이나 같은 명령어로 패널을 다시 열어 주세요."),
+        )
