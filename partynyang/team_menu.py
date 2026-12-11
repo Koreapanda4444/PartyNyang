@@ -2,13 +2,16 @@ from __future__ import annotations
 
 from .domain import require
 from .interactions import perform, reply
-from .menus import current
+from .menus import current, management_tabs
 from .messages import team_text
+from .panels import screen
 from .ui import Form, Menu, confirm, ids, user_pick
 
 
+@screen("팀 편성")
 async def open_teams(i, p):
     view = Menu(i, p.id)
+    management_tabs(view, p, "teams")
 
     async def selected(j, action):
         latest = await current(j, p.id)
@@ -152,6 +155,7 @@ async def open_teams(i, p):
     )
 
 
+@screen("팀 선택")
 async def choose_team(i, p, callback, common=False):
     require(bool(p.teams) or common, "팀을 먼저 편성하세요.")
     view = Menu(i, p.id)
@@ -170,6 +174,7 @@ async def choose_team(i, p, callback, common=False):
     await reply(i, "팀을 선택하세요.", view=view)
 
 
+@screen("맞밸 그룹")
 async def group_removal(i, p, page=0):
     require(bool(p.groups), "등록된 맞밸 그룹이 없습니다.")
     view = Menu(i, p.id)

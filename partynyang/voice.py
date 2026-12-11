@@ -6,7 +6,8 @@ import discord
 
 from .domain import check_teams, require
 from .interactions import actor, perform, reply
-from .menus import current
+from .menus import current, management_tabs
+from .panels import screen
 from .team_menu import choose_team
 from .ui import Menu, channel_pick
 
@@ -19,6 +20,7 @@ async def get_voice(interaction, channel_id):
     return channel
 
 
+@screen("통화방 입장")
 async def voice_links(i, p):
     if not i.response.is_done():
         await i.response.defer(ephemeral=True, thinking=True)
@@ -43,7 +45,7 @@ async def voice_links(i, p):
         view.add_item(
             discord.ui.Button(label=label, url=f"https://discord.com/channels/{p.guild_id}/{channel_id}")
         )
-    require(bool(view.children), "접근 가능한 통화방이 없습니다. 관리자에게 설정을 요청하세요.")
+    require(bool(view.widgets), "접근 가능한 통화방이 없습니다. 관리자에게 설정을 요청하세요.")
     await reply(
         i,
         "버튼으로 음성 채널을 여세요. 클라이언트에서 자동 연결되지 않으면 채널의 ‘음성 연결’을 누르세요."
@@ -52,8 +54,10 @@ async def voice_links(i, p):
     )
 
 
+@screen("통화방 관리")
 async def voice_menu(i, p):
     view = Menu(i, p.id)
+    management_tabs(view, p, "voice")
 
     async def selected(j, action):
         latest = await current(j, p.id)

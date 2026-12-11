@@ -22,21 +22,81 @@ class Menu(Card):
         self.panel.sequence += 1
         self.generation = self.panel.sequence
         self.widgets = []
+        self.tab_rows = []
+        self.counter = 0
+        self.navigation = None
+        self.close_id = None
+
+    def identify(self, item):
+        items = item.children if isinstance(item, discord.ui.ActionRow) else [item]
+        for child in items:
+            if hasattr(child, "custom_id") and not (isinstance(child, discord.ui.Button) and child.url):
+                child.custom_id = f"pn:panel:{self.panel.id}:{self.generation}:{self.counter}"
+                self.counter += 1
+        return item
 
     def add_item(self, item):
-        if hasattr(item, "custom_id") and not (isinstance(item, discord.ui.Button) and item.url):
-            item.custom_id = f"pn:panel:{self.panel.id}:{self.generation}:{len(self.widgets)}"
-        self.widgets.append(item)
+        self.widgets.append(self.identify(item))
         return self
+
+    def tabs(self, options, selected, callback):
+        for start in range(0, len(options), 3):
+            buttons = []
+            for value, label in options[start : start + 3]:
+                item = discord.ui.Button(
+                    label=label,
+                    style=discord.ButtonStyle.primary if value == selected else discord.ButtonStyle.secondary,
+                )
+
+                async def clicked(i, value=value):
+                    await callback(i, value)
+
+                item.callback = clicked
+                buttons.append(item)
+            self.tab_rows.append(self.identify(discord.ui.ActionRow(*buttons)))
 
     def compose(self, content, notice=""):
         self.box.clear_items()
         title = self.panel.current.title if self.panel.current else "파티냥"
         self.text("# " + title, limit=150)
+        self.controls(*self.tab_rows)
         if notice:
             self.text("**" + notice + "**", limit=500)
         self.text(content or "", limit=3000)
         self.controls(*self.widgets)
+        if self.navigation is None:
+            self.navigation = []
+
+            async def back(i):
+                self.panel.notice = ""
+                if self.panel.history:
+                    target = self.panel.history.pop()
+                    self.panel.current = None
+                    await target.run(i)
+                else:
+                    await self.panel.refresh(i)
+
+            async def home(i):
+                self.panel.notice = ""
+                self.panel.history.clear()
+                await self.panel.home.run(i)
+
+            async def refresh(i):
+                self.panel.notice = ""
+                await self.panel.refresh(i)
+
+            for label, callback in [
+                ("뒤로", back),
+                ("홈", home),
+                ("새로고침", refresh),
+                ("닫기", self.panel.close),
+            ]:
+                item = discord.ui.Button(label=label, style=discord.ButtonStyle.secondary)
+                item.callback = callback
+                self.identify(item)
+                self.navigation.append(item)
+            self.close_id = self.navigation[-1].custom_id
+        self.controls(discord.ui.ActionRow(*self.navigation))
         return self
 
     async def interaction_check(self, interaction):
@@ -47,6 +107,8 @@ class Menu(Card):
                 "화면이 변경되거나 만료되었습니다. 패널을 다시 열어 주세요.",
             )
             extras(interaction)["panel"] = self.panel
+            if (interaction.data or {}).get("custom_id") == self.close_id:
+                return True
             a = actor(interaction)
             if self.admin:
                 require(a.admin, "서버 관리자만 사용할 수 있습니다.")

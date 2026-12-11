@@ -6,7 +6,8 @@ import discord
 
 from .domain import parse_time, require
 from .interactions import actor, perform, reply
-from .messages import names
+from .messages import names, stamp
+from .panels import screen
 from .ui import Form, Menu, confirm, ids, user_pick
 
 
@@ -14,7 +15,25 @@ async def current(interaction, party_id):
     return await asyncio.to_thread(interaction.client.service.get, party_id, str(interaction.guild_id))
 
 
-async def open_party_menu(interaction, party_id, action="manage"):
+MANAGEMENT_TABS = [
+    ("basic", "기본 정보"),
+    ("people", "참가자·권한"),
+    ("teams", "팀 편성"),
+    ("voice", "통화방"),
+    ("reminders", "알림"),
+    ("lifecycle", "진행 관리"),
+]
+
+
+def management_tabs(view, p, selected):
+    async def switch(i, tab):
+        await open_party_menu(i, p.id, tab=tab)
+
+    view.tabs(MANAGEMENT_TABS, selected, switch)
+
+
+@screen("모집 관리")
+async def open_party_menu(interaction, party_id, action="manage", *, tab="basic"):
     p = await current(interaction, party_id)
     if action == "roster":
         return await roster(interaction, p)
@@ -23,96 +42,91 @@ async def open_party_menu(interaction, party_id, action="manage"):
 
         return await voice_links(interaction, p)
     s = await asyncio.to_thread(interaction.client.service.settings, p.guild_id)
-    interaction.client.service.authorize(p, actor(interaction), "manage", s)
-    if not p.active:
-        require(action == "manage", "종료된 모집입니다.")
-        a = actor(interaction)
-        require(a.id == p.leader or a.admin, "종료된 모집 삭제는 모집장 또는 서버 관리자만 가능합니다.")
-        return await confirm(
-            interaction, p, "delete", "종료·취소된 모집 메시지와 관련 리마인더를 삭제합니다."
-        )
+    a = actor(interaction)
+    interaction.client.service.authorize(p, a, "manage", s)
     if action == "teams":
+        tab = "teams"
+    if not p.active:
+        view = Menu(interaction)
+
+        async def remove(i):
+            await confirm(i, p, "delete", "이 모집의 원본과 리마인더를 삭제할까요?")
+
+        if a.id == p.leader or a.admin:
+            view.button("모집 삭제", remove, style=discord.ButtonStyle.danger)
+        return await reply(interaction, f"## {p.status}\n이 모집은 종료되어 수정할 수 없습니다.", view=view)
+    if tab == "teams":
         from .team_menu import open_teams
 
         return await open_teams(interaction, p)
+    if tab == "voice":
+        from .voice import voice_menu
+
+        return await voice_menu(interaction, p)
+    if tab == "reminders":
+        from .reminder_menu import reminder_menu
+
+        return await reminder_menu(interaction, p)
     view = Menu(interaction, p.id)
-    options = [
-        ("edit", "모집 내용 수정"),
-        ("schedule", "시작·마감 시간 변경"),
-        ("capacity", "모집 인원 변경"),
-        ("people", "참가자·대기열 관리"),
-        ("teams", "팀 편성·수정"),
-        ("voice", "통화방 설정·이동"),
-        ("ready", "준비 확인"),
-        ("reminders", "알림 설정"),
-        ("instant", "즉시 모집 알림"),
-        ("close" if p.accepting else "reopen", "모집 마감" if p.accepting else "모집 재개"),
-        ("end", "모집 종료"),
-    ]
-    if p.phase == "lobby":
-        options.append(("start", "게임 시작"))
-    a = actor(interaction)
-    if a.id == p.leader or a.admin:
-        options += [
-            ("deputies", "부모집장 관리"),
-            ("transfer", "모집장 위임"),
-            ("cancel", "모집 취소"),
-            ("delete", "모집 삭제"),
+    management_tabs(view, p, tab)
+    if tab == "basic":
+        options = [("edit", "게임·제목·설명 수정"), ("schedule", "시작·마감 시간 수정")]
+        body = f"## {discord.utils.escape_markdown(p.title)}\n{discord.utils.escape_markdown(p.game)} · {p.status}\n### {len(p.participants)}/{p.capacity}명 · 남은 자리 {p.capacity - len(p.participants)}명\n시작 {stamp(p.starts_at)}\n마감 {stamp(p.closes_at)}\n\n{discord.utils.escape_markdown(p.description)}"
+    elif tab == "people":
+        options = [("people", "참가자·대기 순서 변경"), ("capacity", "모집 인원 변경")]
+        if a.id == p.leader or a.admin:
+            options += [("deputies", "부모집장 임명·해임"), ("transfer", "모집장 위임")]
+        if a.id in p.deputies:
+            options.append(("resign", "부모집장 권한 반납"))
+        if not p.leader and a.admin:
+            options.append(("adopt", "모집장 인수"))
+        body = f"## 참가자 {len(p.participants)}/{p.capacity}명\n{names(p.participants, 1000)}\n\n## 대기 {len(p.waiting)}명\n{names(p.waiting, 600)}\n\n부모집장: {names(p.deputies, 250)}"
+    else:
+        options = [
+            ("ready", "준비 확인 시작·초기화·취소"),
+            ("close" if p.accepting else "reopen", "모집 마감" if p.accepting else "모집 재개"),
+            ("end", "모집 종료"),
         ]
-    if a.id in p.deputies:
-        options.append(("resign", "부모집장 권한 반납"))
-    if not p.leader and a.admin:
-        options.append(("adopt", "모집장 인수"))
+        if p.phase == "lobby":
+            options.append(("start", "게임 시작"))
+        if a.id == p.leader or a.admin:
+            options += [("cancel", "모집 취소"), ("delete", "모집 삭제")]
+        body = f"## {p.status}\n참가 {len(p.participants)}/{p.capacity}명 · 준비 {len(p.ready)}/{len(p.participants)}명\n시작 {stamp(p.starts_at)}\n\n미준비\n{names([u for u in p.participants if u not in p.ready], 1000)}"
 
     async def selected(i, value):
-        p2 = await current(i, p.id)
+        latest = await current(i, p.id)
         if value in {"edit", "schedule", "capacity"}:
-            await edit_form(i, p2, value)
+            await edit_form(i, latest, value)
         elif value == "people":
-            await people(i, p2)
+            await people(i, latest)
         elif value == "deputies":
-            await deputies(i, p2)
+            await deputies(i, latest)
         elif value == "transfer":
 
             async def picked(j, users):
-                latest = await current(j, p.id)
-                await transfer_confirmation(j, latest, users[0])
+                await transfer_confirmation(j, await current(j, p.id), users[0])
 
-            await user_pick(i, p2, "새 모집장 선택", picked)
-        elif value == "teams":
-            from .team_menu import open_teams
-
-            await open_teams(i, p2)
-        elif value == "voice":
-            from .voice import voice_menu
-
-            await voice_menu(i, p2)
+            await user_pick(i, latest, "새 모집장 선택", picked)
         elif value == "ready":
-            await ready_menu(i, p2)
-        elif value == "reminders":
-            from .reminder_menu import reminder_menu
-
-            await reminder_menu(i, p2)
+            await ready_menu(i, latest)
         elif value in {"cancel", "delete", "end", "start", "resign", "adopt"}:
-            description = {
-                "cancel": "참가자에게 취소를 알리고 모집을 닫습니다.",
-                "delete": "원본 메시지와 리마인더를 삭제합니다.",
-                "end": "모집을 정상 종료합니다. 종료 후에는 수정할 수 없습니다.",
-                "start": f"게임을 시작합니다. 현재 {len(p2.participants)}/{p2.capacity}명이며 준비 확인과 관계없이 시작합니다.",
-                "resign": "부모집장 권한을 반납합니다.",
-                "adopt": "이 모집의 모집장을 인수합니다.",
-            }[value]
-            await confirm(i, p2, value, description, **({"confirmed": True} if value == "start" else {}))
+            descriptions = {
+                "cancel": "모집을 취소하고 참가자에게 알릴까요?",
+                "delete": "원본과 리마인더를 삭제할까요?",
+                "end": "모집을 정상 종료할까요? 종료 후 수정은 차단됩니다.",
+                "start": f"현재 {len(latest.participants)}/{latest.capacity}명입니다. 준비 상태와 관계없이 게임을 시작할까요?",
+                "resign": "부모집장 권한을 반납할까요?",
+                "adopt": "이 모집의 모집장을 인수할까요?",
+            }
+            await confirm(
+                i, latest, value, descriptions[value], **({"confirmed": True} if value == "start" else {})
+            )
         else:
             await perform(i, p.id, value)
             await reply(i, "반영했습니다.")
 
-    view.select(options, selected)
-    await reply(
-        interaction,
-        f"**{discord.utils.escape_markdown(p.title)}** · {p.status}\n관리할 항목을 선택하세요.",
-        view=view,
-    )
+    view.select(options, selected, "변경할 항목")
+    await reply(interaction, body, view=view)
 
 
 async def edit_form(i, p, kind):
@@ -157,6 +171,7 @@ async def edit_form(i, p, kind):
     await i.response.send_modal(Form(i, "모집 수정", fields, submit))
 
 
+@screen("참가자 관리")
 async def people(i, p):
     view = Menu(i, p.id)
 
@@ -190,6 +205,7 @@ async def people(i, p):
     await reply(i, "참가·대기 명단은 원본의 전체 명단 버튼에서 확인할 수 있습니다.", view=view)
 
 
+@screen("부모집장 관리")
 async def deputies(i, p):
     view = Menu(i, p.id)
 
@@ -204,6 +220,7 @@ async def deputies(i, p):
     await reply(i, "현재 부모집장:\n" + names(p.deputies), view=view)
 
 
+@screen("모집장 위임")
 async def transfer_confirmation(i, p, user):
     view = Menu(i, p.id)
 
@@ -222,6 +239,7 @@ async def transfer_confirmation(i, p, user):
     await reply(i, f"<@{user}>에게 모집장을 위임합니다. 확인할 방식을 선택하세요.", view=view)
 
 
+@screen("준비 확인")
 async def ready_menu(i, p):
     view = Menu(i, p.id)
 
@@ -238,6 +256,7 @@ async def ready_menu(i, p):
     )
 
 
+@screen("전체 명단")
 async def roster(i, p, page=0):
     pages = []
     for title, users in [("참가자", p.participants), ("대기자", p.waiting)]:

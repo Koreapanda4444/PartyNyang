@@ -37,7 +37,10 @@ class Card(discord.ui.LayoutView):
     def controls(self, *items):
         row = None
         for item in items:
-            if isinstance(
+            if isinstance(item, discord.ui.ActionRow):
+                self.box.add_item(item)
+                row = None
+            elif isinstance(
                 item,
                 (discord.ui.Select, discord.ui.UserSelect, discord.ui.ChannelSelect, discord.ui.RoleSelect),
             ):

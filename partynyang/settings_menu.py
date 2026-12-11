@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 
 from .interactions import actor, reply
+from .panels import screen
 from .ui import Form, Menu, channel_pick, role_pick
 
 
@@ -13,6 +14,7 @@ async def configure(i, patch):
     await reply(i, "서버 설정을 변경했습니다.")
 
 
+@screen("서버 설정")
 async def settings_menu(i):
     s = await asyncio.to_thread(i.client.service.settings, str(i.guild_id))
     view = Menu(i, admin=True)
@@ -83,6 +85,7 @@ async def settings_menu(i):
     await reply(i, text, view=view)
 
 
+@screen("채널 관리")
 async def channels_menu(i):
     s = await asyncio.to_thread(i.client.service.settings, str(i.guild_id))
     view = Menu(i, admin=True)

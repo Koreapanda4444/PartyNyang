@@ -6,7 +6,8 @@ import discord
 
 from .domain import EVENTS, require
 from .interactions import perform, reply
-from .menus import current
+from .menus import current, management_tabs
+from .panels import screen
 from .ui import Form, Menu, channel_pick
 
 EVENT_NAMES = dict(
@@ -55,8 +56,10 @@ def safe_subscription_role(role, me):
         require(not privileged(allow), "채널 관리 권한을 부여하는 역할은 알림 구독에 사용할 수 없습니다.")
 
 
+@screen("알림 관리")
 async def reminder_menu(i, p):
     view = Menu(i, p.id)
+    management_tabs(view, p, "reminders")
 
     async def selected(j, action):
         latest = await current(j, p.id)
@@ -123,6 +126,7 @@ async def reminder_menu(i, p):
     )
 
 
+@screen("알림 간격")
 async def interval_menu(i, p):
     view = Menu(i, p.id)
 
@@ -151,6 +155,7 @@ async def interval_menu(i, p):
     await reply(i, "서버에서 지정한 최소 간격 이상으로 선택하세요.", view=view)
 
 
+@screen("이벤트 알림")
 async def event_menu(i, p=None):
     from .interactions import actor
 
