@@ -216,7 +216,9 @@ class Panel:
                         await self.editor(**payload)
                         await self._remove_loading(interaction)
                         reused = True
-                    except (discord.NotFound, discord.Forbidden):
+                    except discord.HTTPException as error:
+                        if error.status not in {401, 403, 404}:
+                            raise
                         self.message_id = None
                 if not reused:
                     if not interaction.response.is_done():

@@ -52,10 +52,14 @@ class Service:
                 "모집장, 부모집장 또는 서버 관리 권한이 필요합니다.",
             )
 
-    def configure(self, actor, patch):
+    def configure(self, actor, patch, *, expected=None):
         require(actor.admin, "서버 관리자만 설정을 변경할 수 있습니다.")
         with self.db.transaction() as c:
             s = self.settings(actor.guild_id, c)
+            require(
+                expected is None or all(s.get(key) == value for key, value in expected.items()),
+                "서버 설정이 변경되었습니다. 새로고침한 뒤 다시 수정하세요.",
+            )
             require(set(patch) <= set(s), "지원하지 않는 설정 항목입니다.")
             s.update(patch)
             validate_settings(s)

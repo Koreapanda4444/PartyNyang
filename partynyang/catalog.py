@@ -48,13 +48,16 @@ class Portal(discord.ui.DynamicItem[discord.ui.Button], template=r"pn:portal:(?P
             await report_error(interaction, error)
 
 
-async def visible_parties(i, *, active=True):
+async def visible_parties(i, *, active=True, public=False):
     items = await asyncio.to_thread(i.client.service.list, str(i.guild_id), active=active)
     result = []
     for p in items:
         lookup = getattr(i.guild, "get_channel_or_thread", i.guild.get_channel)
         channel = lookup(int(p.channel_id))
         if channel and channel.permissions_for(i.user).view_channel:
+            if public and channel.id != i.channel_id:
+                if not channel.permissions_for(i.guild.default_role).view_channel:
+                    continue
             result.append(p)
     return sorted(result, key=lambda p: p.created_at, reverse=True)
 
@@ -62,7 +65,7 @@ async def visible_parties(i, *, active=True):
 async def public_list(i):
     if not i.response.is_done():
         await i.response.defer(thinking=True)
-    items = await visible_parties(i)
+    items = await visible_parties(i, public=True)
     card = Card("현재 모집")
     card.text(f"활성 모집 {len(items)}개 · 필터와 상세 탐색은 개인 패널에서 사용할 수 있습니다.")
     for p in items[:5]:

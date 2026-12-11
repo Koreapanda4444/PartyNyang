@@ -169,13 +169,16 @@ async def event_menu(i, p=None):
             latest = await current(j, p.id)
             events = dict(latest.events)
             events[event] = not events.get(event, True)
-            await perform(j, p.id, "reminder", events=events)
+            await perform(j, p.id, "reminder", events=events, expected_revision=latest.revision)
         else:
             await acknowledge(j)
             fresh = await asyncio.to_thread(service.settings, str(j.guild_id))
-            events = dict(fresh["events"])
+            previous = dict(fresh["events"])
+            events = dict(previous)
             events[event] = not events.get(event, True)
-            await asyncio.to_thread(service.configure, actor(j), {"events": events})
+            await asyncio.to_thread(
+                service.configure, actor(j), {"events": events}, expected={"events": previous}
+            )
         await reply(j, "이벤트 알림을 변경했습니다.")
 
     view.select(

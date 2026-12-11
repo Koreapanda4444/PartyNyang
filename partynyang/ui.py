@@ -128,7 +128,8 @@ class Menu(Card):
             return False
 
     async def on_timeout(self):
-        await self.panel.close()
+        if self.panel.view is self:
+            await self.panel.close()
 
     async def on_error(self, interaction, error, item):
         await report_error(interaction, error)
@@ -203,6 +204,9 @@ async def confirm(interaction, p, action, label, **args):
 
     async def yes(i):
         await perform(i, p.id, action, expected_revision=p.revision, **args)
+        if action == "resign" and not actor(i).admin:
+            await session(i).close(i)
+            return
         if session(i) and session(i).history:
             session(i).current = session(i).history.pop()
         await reply(i, "반영했습니다.")

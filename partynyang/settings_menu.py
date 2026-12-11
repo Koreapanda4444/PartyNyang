@@ -8,10 +8,10 @@ from .panels import acknowledge, screen
 from .ui import Form, Menu, channel_selector, role_pick
 
 
-async def configure(i, patch):
+async def configure(i, patch, *, expected=None):
     if not i.response.is_done():
         await acknowledge(i)
-    await asyncio.to_thread(i.client.service.configure, actor(i), patch)
+    await asyncio.to_thread(i.client.service.configure, actor(i), patch, expected=expected)
     await reply(i, "서버 설정을 변경했습니다.")
 
 
@@ -48,7 +48,11 @@ async def settings_menu(i, tab="base"):
             )
 
             async def submit(k, values):
-                await configure(k, {key: int(value) for key, value in values.items()})
+                await configure(
+                    k,
+                    {key: int(value) for key, value in values.items()},
+                    expected={key: s[key] for key in values},
+                )
 
             await j.response.send_modal(
                 Form(

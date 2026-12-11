@@ -86,7 +86,12 @@ async def open_teams(i, p, page=0):
                     team = next((n for n, t in enumerate(actual.teams) if users[0] in t), None)
                     require(action == "unlock" or team is not None, "편성된 팀원을 선택하세요.")
                     await perform(
-                        k, p.id, "team_lock", user=users[0], team=team if action == "lock" else None
+                        k,
+                        p.id,
+                        "team_lock",
+                        user=users[0],
+                        team=team if action == "lock" else None,
+                        expected_revision=actual.revision,
                     )
                     await reply(k, "팀 고정 설정을 변경했습니다.")
 

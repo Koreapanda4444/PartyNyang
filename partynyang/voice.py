@@ -105,7 +105,7 @@ async def voice_menu(i, p, result=None):
 
             async def picked(k, team):
                 async def channel_chosen(m, channels):
-                    await assign_voice(m, p.id, team, channels[0])
+                    await assign_voice(m, p.id, team, channels[0], expected_revision=latest.revision)
 
                 await channel_pick(k, latest, "사용할 음성 채널", channel_chosen)
 
@@ -198,17 +198,27 @@ def voice_warning(i, conflict):
     return "\n".join(lines)
 
 
-async def assign_voice(i, party_id, team, channel_id, *, shared=False):
+async def assign_voice(i, party_id, team, channel_id, *, shared=False, expected_revision=None):
     channel = await get_voice(i, channel_id)
     for member in (i.user, i.guild.me):
         permissions = channel.permissions_for(member)
         require(permissions.view_channel and permissions.connect, "통화방 접근·연결 권한이 변경되었습니다.")
     try:
-        await perform(i, party_id, "voice", team=team, channel=channel_id, allow_shared=shared)
+        await perform(
+            i,
+            party_id,
+            "voice",
+            team=team,
+            channel=channel_id,
+            allow_shared=shared,
+            expected_revision=expected_revision,
+        )
     except VoiceConflict as conflict:
 
         async def accept(j):
-            await assign_voice(j, party_id, team, channel_id, shared=True)
+            await assign_voice(
+                j, party_id, team, channel_id, shared=True, expected_revision=expected_revision
+            )
 
         await confirm_task(i, voice_warning(i, conflict), accept)
         return

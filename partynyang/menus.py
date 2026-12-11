@@ -250,7 +250,12 @@ async def transfer_confirmation(i, p, user):
     view = Menu(i, p.id)
 
     async def apply(j, keep):
-        await perform(j, p.id, "transfer", user=user, keep=keep, expected_revision=p.revision)
+        result = await perform(j, p.id, "transfer", user=user, keep=keep, expected_revision=p.revision)
+        a = actor(j)
+        s = await asyncio.to_thread(j.client.service.settings, result.guild_id)
+        if a.id not in result.deputies and not j.client.service.is_manager(a, s):
+            await view.panel.close(j)
+            return
         await reply(j, "모집장 권한을 위임했습니다.")
 
     async def keep(j):
