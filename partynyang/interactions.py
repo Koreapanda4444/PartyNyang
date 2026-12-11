@@ -58,10 +58,10 @@ async def report_error(interaction, error):
         log.error("상호작용 실패", exc_info=(type(error), error, error.__traceback__))
         text = "처리 중 오류가 발생했습니다. 잠시 후 다시 시도하세요."
     panel = session(interaction)
-    if panel:
+    if panel and panel.view:
         await panel.note(interaction, text, error=True)
     else:
-        await reply(interaction, text)
+        await reply(interaction, view=Card("안내").text(text))
 
 
 async def perform(interaction, party_id, action, **args):
@@ -102,13 +102,7 @@ class ActionButton(
     async def callback(self, interaction):
         try:
             if self.action in {"join", "leave", "ready"}:
-                p = await perform(interaction, self.party_id, self.action)
-                text = (
-                    f"대기열 {p.waiting.index(str(interaction.user.id)) + 1}번으로 등록했습니다."
-                    if str(interaction.user.id) in p.waiting
-                    else "반영했습니다."
-                )
-                await reply(interaction, text)
+                await perform(interaction, self.party_id, self.action)
             elif self.action in {"start", "end"}:
                 from .menus import public_control
 

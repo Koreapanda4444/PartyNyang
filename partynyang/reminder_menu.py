@@ -7,7 +7,7 @@ import discord
 from .domain import EVENTS, require
 from .interactions import perform, reply
 from .menus import current, management_tabs
-from .panels import screen
+from .panels import acknowledge, screen
 from .ui import Form, Menu, channel_pick
 
 EVENT_NAMES = dict(
@@ -171,7 +171,7 @@ async def event_menu(i, p=None):
             events[event] = not events.get(event, True)
             await perform(j, p.id, "reminder", events=events)
         else:
-            await j.response.defer(ephemeral=True, thinking=True)
+            await acknowledge(j)
             fresh = await asyncio.to_thread(service.settings, str(j.guild_id))
             events = dict(fresh["events"])
             events[event] = not events.get(event, True)

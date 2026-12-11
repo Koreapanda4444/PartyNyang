@@ -7,7 +7,7 @@ import discord
 from .domain import check_teams, require
 from .interactions import actor, perform, reply
 from .menus import current, management_tabs
-from .panels import screen
+from .panels import acknowledge, screen
 from .team_menu import choose_team
 from .ui import Menu, channel_pick
 
@@ -23,7 +23,7 @@ async def get_voice(interaction, channel_id):
 @screen("통화방 입장")
 async def voice_links(i, p):
     if not i.response.is_done():
-        await i.response.defer(ephemeral=True, thinking=True)
+        await acknowledge(i)
     require(p.active, "종료된 모집입니다.")
     if "common" not in p.voice:
         require(p.team_confirmed, "팀별 통화방은 편성을 확정한 뒤 사용할 수 있습니다.")
@@ -75,7 +75,7 @@ async def voice_menu(i, p):
             await perform(j, p.id, "voice_clear")
             await reply(j, "통화방 지정을 해제했습니다.")
         elif action == "move":
-            await j.response.defer(ephemeral=True, thinking=True)
+            await acknowledge(j)
             result = await move_members(j, latest)
             await reply(j, result)
 

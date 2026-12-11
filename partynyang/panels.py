@@ -180,8 +180,9 @@ class Panel:
                         await self._remove_loading(interaction)
                 else:
                     await interaction.edit_original_response(**payload)
-                self.editor = interaction.edit_original_response
-                self.remover = interaction.delete_original_response
+                if response_type != discord.InteractionResponseType.deferred_channel_message:
+                    self.editor = interaction.edit_original_response
+                    self.remover = interaction.delete_original_response
             else:
                 reused = False
                 if self.message_id is not None and self.editor:

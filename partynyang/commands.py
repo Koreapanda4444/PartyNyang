@@ -7,9 +7,8 @@ from discord import app_commands
 from discord.ext import commands
 
 from .domain import parse_time, require
-from .interactions import actor, reply, report_error
+from .interactions import actor, report_error
 from .menus import open_party_menu
-from .messages import jump
 from .reminder_menu import safe_subscription_role
 from .settings_menu import channels_menu, settings_menu
 
@@ -98,10 +97,11 @@ class Commands(commands.Cog):
         )
         await self.bot.presenter.refresh(p.id)
         p = await asyncio.to_thread(self.bot.service.get, p.id)
-        await reply(
-            i,
-            f"모집을 생성했습니다. 모집장도 참가하려면 참가하기를 눌러 주세요.\n{jump(p) or '게시 권한을 확인해 주세요.'}",
+        require(
+            p.message_id is not None,
+            "모집은 저장했지만 메시지를 게시하지 못했습니다. 봇의 채널 권한을 확인하세요.",
         )
+        await i.delete_original_response()
 
     @app_commands.command(name="목록", description="현재 서버의 활성 모집을 확인합니다.")
     @app_commands.guild_only()
