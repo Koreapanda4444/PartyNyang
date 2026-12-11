@@ -53,11 +53,15 @@ class Presenter:
         async with self.locks[party_id]:
             p = await asyncio.to_thread(self.service.get, party_id)
             try:
-                channel = await self.channel(p.channel_id, p.guild_id)
+                try:
+                    channel = await self.channel(p.channel_id, p.guild_id)
+                except discord.NotFound:
+                    if p.phase != "deleted":
+                        raise
+                    channel = None
                 if p.phase == "deleted":
-                    if p.message_id:
+                    if channel and p.message_id:
                         await self.delete_message(channel, p.message_id)
-                    await self.delete_reminder(p)
                 elif p.message_id:
                     await channel.get_partial_message(int(p.message_id)).edit(
                         embed=embed(p), view=party_view(p), allowed_mentions=discord.AllowedMentions.none()
@@ -80,12 +84,14 @@ class Presenter:
                         nonce=int(p.id, 16),
                     )
                     await asyncio.to_thread(self.service.message_state, p.id, message_id=str(msg.id))
-                if not p.active:
-                    await self.delete_reminder(p)
+                if not p.active and not await self.delete_reminder(p):
+                    return
                 await asyncio.to_thread(self.service.mark_clean, p.id, p.revision)
             except discord.NotFound:
                 log.warning("원본 메시지 또는 채널이 삭제됨: %s", p.id)
-                await asyncio.to_thread(self.orphan, p.id)
+                if p.active:
+                    await asyncio.to_thread(self.orphan, p.id)
+                await self.delete_reminder(p)
             except discord.Forbidden:
                 log.warning("원본 메시지 접근 권한 없음: %s", p.id)
                 # dirty를 유지하여 권한이 복구되면 다시 갱신한다.
@@ -119,6 +125,7 @@ class Presenter:
             await asyncio.to_thread(
                 self.service.message_state, p.id, reminder_message_id=None, reminder_message_channel=None
             )
+        return not remaining
 
     async def send_event(self, row):
         p = await asyncio.to_thread(self.service.get, row["party_id"])
@@ -129,6 +136,8 @@ class Presenter:
         if kind == "reminder" and not p.remindable:
             return
         if kind == "full" and len(p.participants) < p.capacity:
+            return
+        if kind == "teams" and not p.team_confirmed:
             return
         if kind == "ready" and (
             not p.ready_active or not p.participants or set(p.ready) != set(p.participants)

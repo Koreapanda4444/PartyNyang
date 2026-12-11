@@ -9,6 +9,7 @@ import re
 import discord
 
 from .domain import Actor, RuleError
+from .messages import jump
 
 log = logging.getLogger(__name__)
 
@@ -48,9 +49,10 @@ async def report_error(interaction, error):
 async def perform(interaction, party_id, action, **args):
     await interaction.response.defer(ephemeral=True, thinking=True)
     bot = interaction.client
-    p = await asyncio.to_thread(
-        bot.service.execute, party_id, actor(interaction), action, request_id=str(interaction.id), **args
-    )
+    async with bot.presenter.locks[party_id]:
+        p = await asyncio.to_thread(
+            bot.service.execute, party_id, actor(interaction), action, request_id=str(interaction.id), **args
+        )
     await bot.presenter.refresh(p.id)
     return p
 
@@ -105,6 +107,6 @@ def party_view(p):
 def reminder_view(p):
     view = discord.ui.View(timeout=None)
     view.add_item(ActionButton(p.id, "join", "참가하기", not p.active or not p.accepting))
-    if url := __import__("partyping.messages", fromlist=["jump"]).jump(p):
+    if url := jump(p):
         view.add_item(discord.ui.Button(label="원본 모집 보기", url=url))
     return view

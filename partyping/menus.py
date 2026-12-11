@@ -24,7 +24,13 @@ async def open_party_menu(interaction, party_id, action="manage"):
         return await voice_links(interaction, p)
     s = await asyncio.to_thread(interaction.client.service.settings, p.guild_id)
     interaction.client.service.authorize(p, actor(interaction), "manage", s)
-    require(p.active, "종료된 모집입니다.")
+    if not p.active:
+        require(action == "manage", "종료된 모집입니다.")
+        a = actor(interaction)
+        require(a.id == p.leader or a.admin, "종료된 모집 삭제는 모집장 또는 서버 관리자만 가능합니다.")
+        return await confirm(
+            interaction, p, "delete", "종료·취소된 모집 메시지와 관련 리마인더를 삭제합니다."
+        )
     if action == "teams":
         from .team_menu import open_teams
 
