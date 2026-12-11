@@ -366,3 +366,36 @@ class Service:
     def _delete(self, c, p, actor, a, s, now):
         self._end(c, p, actor, a, s, now)
         p.phase = "deleted"
+
+    def _team_form(self, c, p, actor, a, s, now):
+        count = int(a.get("count", len(p.teams) or 2))
+        size = int(a.get("size", p.team_size or max(1, len(p.participants) // count)))
+        mode = a.get("mode", p.team_mode)
+        targets = a.get("targets", p.participants)
+        teams = form_teams(p, count, size, targets, mode)
+        p.teams, p.targets, p.team_size, p.team_mode = teams, list(targets), size, mode
+        p.team_names = (p.team_names + [f"{i + 1}팀" for i in range(len(p.team_names), count)])[:count]
+        p.team_confirmed, p.team_stale = False, False
+        p.voice = {k: v for k, v in p.voice.items() if k == "common" or int(k) < count}
+
+    def _group_add(self, c, p, actor, a, s, now):
+        users = list(map(str, a["users"]))
+        require(
+            len(set(users)) == len(users) and 2 <= len(users) <= 25 and set(users) <= set(p.participants),
+            "맞밸 그룹은 현재 참가자 2~25명으로 지정하세요.",
+        )
+        require(not any(set(users) == set(g) for g in p.groups), "이미 등록한 맞밸 그룹입니다.")
+        p.groups.append(users)
+        p.team_confirmed = False
+
+    def _group_remove(self, c, p, actor, a, s, now):
+        index = int(a["index"])
+        require(0 <= index < len(p.groups), "맞밸 그룹을 찾을 수 없습니다.")
+        p.groups.pop(index)
+        p.team_confirmed = False
+
+    def _team_reset(self, c, p, actor, a, s, now):
+        p.teams, p.team_names, p.targets, p.groups, p.locks = [], [], [], [], {}
+        p.team_confirmed, p.team_stale = False, False
+        p.team_size = 0
+        p.voice = {k: v for k, v in p.voice.items() if k == "common"}
