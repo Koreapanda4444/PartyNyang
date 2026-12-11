@@ -80,3 +80,12 @@ class Database:
     def verify_schema(self):
         with self.engine.connect() as conn:
             conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+
+
+receipts = Table(
+    "receipts",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("party_id", String, nullable=False),
+    Column("created", Float, nullable=False),
+)

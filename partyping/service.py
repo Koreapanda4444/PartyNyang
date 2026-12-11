@@ -5,7 +5,7 @@ import uuid
 
 from sqlalchemy import delete, insert, select, update
 
-from .db import games, guilds, outbox, parties
+from .db import games, guilds, outbox, parties, receipts
 from .domain import (
     Actor,
     Party,
@@ -185,12 +185,17 @@ class Service:
             self.emit(c, p, "created")
         return p
 
-    def execute(self, party_id, actor, action, *, expected_revision=None, **args):
+    def execute(self, party_id, actor, action, *, expected_revision=None, request_id=None, **args):
         now = self.clock()
         with self.db.transaction() as c:
             p = self.get(party_id, actor.guild_id, c)
             s = self.settings(p.guild_id, c)
             self.authorize(p, actor, action, s)
+            if (
+                request_id
+                and c.execute(select(receipts.c.id).where(receipts.c.id == str(request_id))).first()
+            ):
+                return p
             require(p.active or action == "delete", "종료·취소된 모집은 변경할 수 없습니다.")
             if expected_revision is not None:
                 require(
@@ -220,6 +225,8 @@ class Service:
                 self.emit(c, p, "ready")
             validate_party(p, s)
             self.save(c, p)
+            if request_id:
+                c.execute(insert(receipts).values(id=str(request_id), party_id=p.id, created=now))
         return p
 
     def _apply(self, c, p, actor, action, a, s, now):
