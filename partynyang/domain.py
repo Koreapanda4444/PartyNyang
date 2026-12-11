@@ -12,6 +12,12 @@ class RuleError(ValueError):
     pass
 
 
+class VoiceConflict(RuleError):
+    def __init__(self, channel_id, conflicts):
+        super().__init__("다른 모집 또는 팀이 사용 중인 통화방입니다. 중복 사용을 확인한 뒤 지정하세요.")
+        self.channel_id, self.conflicts = str(channel_id), conflicts
+
+
 def require(condition, message):
     if not condition:
         raise RuleError(message)

@@ -9,6 +9,7 @@ from .db import games, guilds, outbox, parties, receipts, reminders
 from .domain import (
     Actor,
     Party,
+    VoiceConflict,
     check_teams,
     default_settings,
     require,
@@ -180,6 +181,7 @@ class Service:
         immediate_start=False,
         immediate_close=False,
         host_join=True,
+        allow_shared_voice=False,
         **options,
     ):
         now = self.clock()
@@ -247,6 +249,10 @@ class Service:
             if immediate_close:
                 p.closes_at = now
                 p.accepting = False
+            for team, channel in p.voice.items():
+                conflicts = self.voice_conflicts(p.id, p.guild_id, channel, team=team, conn=c)
+                if conflicts and not allow_shared_voice:
+                    raise VoiceConflict(channel, conflicts)
             require(p.capacity <= s["max_capacity"], "서버 최대 모집 인원을 초과했습니다.")
             require(p.reminder_minutes >= s["min_reminder_minutes"], "서버 최소 알림 간격을 확인하세요.")
             if host_join:
@@ -589,6 +595,33 @@ class Service:
                 require(len(positions) == len(set(positions)), "이 이동은 맞밸 조건과 충돌합니다.")
         p.team_confirmed = False
 
+    def voice_conflicts(self, party_id, guild_id, channel_id, *, team="common", conn=None):
+        if conn is None:
+            with self.db.engine.connect() as c:
+                return self.voice_conflicts(party_id, guild_id, str(channel_id), team=str(team), conn=c)
+        result = []
+        for data in conn.execute(select(parties.c.data).where(parties.c.guild_id == str(guild_id))).scalars():
+            other = Party.load(data)
+            if not other.active:
+                continue
+            for key, value in other.voice.items():
+                if value != str(channel_id):
+                    continue
+                own = other.id == party_id
+                if own and (team == "common" or key in {"common", str(team)}):
+                    continue
+                result.append(
+                    {
+                        "party_id": other.id,
+                        "channel_id": str(channel_id),
+                        "source_channel": other.channel_id,
+                        "title": other.title,
+                        "team": "공용" if key == "common" else other.team_names[int(key)],
+                        "own": own,
+                    }
+                )
+        return result
+
     def _voice(self, c, p, actor, a, s, now):
         key, channel = str(a.get("team", "common")), a.get("channel")
         require(key == "common" or (key.isdigit() and int(key) < len(p.teams)), "팀을 먼저 편성하세요.")
@@ -597,6 +630,9 @@ class Service:
                 not s["voice_channels"] or str(channel) in s["voice_channels"],
                 "서버에서 허용하지 않은 통화방입니다.",
             )
+            conflicts = self.voice_conflicts(p.id, p.guild_id, str(channel), team=key, conn=c)
+            if conflicts and not a.get("allow_shared", False):
+                raise VoiceConflict(channel, conflicts)
             if key == "common":
                 p.voice = {"common": str(channel)}
             else:

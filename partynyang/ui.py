@@ -103,7 +103,10 @@ class Menu(Card):
         try:
             if extras(interaction).get("panel_expired_handled"):
                 return False
-            require(interaction.user.id == self.owner, "이 메뉴를 연 사용자만 조작할 수 있습니다.")
+            require(
+                interaction.user.id == self.owner and str(interaction.guild_id) == self.panel.guild_id,
+                "이 패널을 연 서버와 사용자만 조작할 수 있습니다.",
+            )
             require(
                 not self.panel.closed and (self.panel.view is None or self.panel.view is self),
                 "화면이 변경되거나 만료되었습니다. 패널을 다시 열어 주세요.",
@@ -307,6 +310,9 @@ async def confirm_task(i, text, callback, *, danger=False):
         await callback(j)
 
     async def no(j):
+        if target and target.callback.__name__ == "confirm_task" and not panel.history:
+            await panel.close(j)
+            return
         panel.current = target
         await reply(j, "작업을 취소했습니다.")
 

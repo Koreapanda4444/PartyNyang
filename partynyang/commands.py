@@ -6,7 +6,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from .domain import parse_time, require
+from .domain import VoiceConflict, parse_time, require
 from .interactions import actor, report_error
 from .menus import open_party_menu
 from .reminder_menu import safe_subscription_role
@@ -98,15 +98,52 @@ class Commands(commands.Cog):
             options["voice"] = {"common": str(voice.id)}
         if role:
             options["mention_role"] = str(role.id)
-        p = await asyncio.to_thread(
-            self.bot.service.create, a, channel_id, game, title, capacity, request_id=str(i.id), **options
-        )
-        await self.bot.presenter.refresh(p.id)
-        p = await asyncio.to_thread(self.bot.service.get, p.id)
-        require(
-            p.message_id is not None,
-            "모집은 저장했지만 메시지를 게시하지 못했습니다. 봇의 채널 권한을 확인하세요.",
-        )
+
+        async def create_for(interaction, *, shared=False):
+            if shared:
+                from .voice import get_voice
+
+                channel = await get_voice(interaction, options["voice"]["common"])
+                require(
+                    channel.permissions_for(interaction.user).view_channel
+                    and channel.permissions_for(interaction.user).connect,
+                    "통화방 접근 권한이 변경되었습니다.",
+                )
+            p = await asyncio.to_thread(
+                self.bot.service.create,
+                actor(interaction),
+                channel_id,
+                game,
+                title,
+                capacity,
+                request_id=str(i.id),
+                host_join=participate,
+                allow_shared_voice=shared,
+                **options,
+            )
+            await self.bot.presenter.refresh(p.id)
+            p = await asyncio.to_thread(self.bot.service.get, p.id)
+            require(
+                p.message_id is not None, "모집은 저장했지만 게시하지 못했습니다. 채널 권한을 확인하세요."
+            )
+            return p
+
+        try:
+            await create_for(i)
+        except VoiceConflict as conflict:
+            from .panels import acknowledge, session
+            from .ui import confirm_task
+            from .voice import voice_warning
+
+            options["voice"] = {"common": conflict.channel_id}
+
+            async def confirm_creation(j):
+                await acknowledge(j)
+                await create_for(j, shared=True)
+                await session(j).close(j)
+
+            await confirm_task(i, voice_warning(i, conflict), confirm_creation)
+            return
         await i.delete_original_response()
 
     @app_commands.command(name="목록", description="현재 서버의 활성 모집을 확인합니다.")

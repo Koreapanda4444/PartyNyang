@@ -4,12 +4,12 @@ import asyncio
 
 import discord
 
-from .domain import check_teams, require
+from .domain import VoiceConflict, check_teams, require
 from .interactions import actor, perform, reply
 from .menus import current, management_tabs
 from .panels import acknowledge, screen
 from .team_menu import choose_team
-from .ui import Menu, channel_pick
+from .ui import Menu, channel_pick, confirm_task
 
 
 async def get_voice(interaction, channel_id):
@@ -105,8 +105,7 @@ async def voice_menu(i, p, result=None):
 
             async def picked(k, team):
                 async def channel_chosen(m, channels):
-                    await perform(m, p.id, "voice", team=team, channel=channels[0])
-                    await reply(m, "통화방을 지정했습니다.")
+                    await assign_voice(m, p.id, team, channels[0])
 
                 await channel_pick(k, latest, "사용할 음성 채널", channel_chosen)
 
@@ -185,3 +184,32 @@ async def move_members(i, p):
     return f"이동 {len(moved)}명 · 미접속/이미 대상 채널 {len(skipped)}명 · 실패 {len(failed)}명" + (
         "\n" + "\n".join(failed)[:1600] if failed else ""
     )
+
+
+def voice_warning(i, conflict):
+    lines = [f"## 통화방 중복 사용\n<#{conflict.channel_id}>을 이미 사용 중입니다."]
+    for row in conflict.conflicts[:8]:
+        channel = i.guild.get_channel(int(row["source_channel"]))
+        title = row["title"] if channel and channel.permissions_for(i.user).view_channel else "다른 활성 모집"
+        lines.append(
+            discord.utils.escape_markdown(title) + " · " + discord.utils.escape_markdown(row["team"])
+        )
+    lines.append("의도한 공유라면 확인하세요. 기존 채널 권한은 유지됩니다.")
+    return "\n".join(lines)
+
+
+async def assign_voice(i, party_id, team, channel_id, *, shared=False):
+    channel = await get_voice(i, channel_id)
+    for member in (i.user, i.guild.me):
+        permissions = channel.permissions_for(member)
+        require(permissions.view_channel and permissions.connect, "통화방 접근·연결 권한이 변경되었습니다.")
+    try:
+        await perform(i, party_id, "voice", team=team, channel=channel_id, allow_shared=shared)
+    except VoiceConflict as conflict:
+
+        async def accept(j):
+            await assign_voice(j, party_id, team, channel_id, shared=True)
+
+        await confirm_task(i, voice_warning(i, conflict), accept)
+        return
+    await reply(i, "통화방을 지정했습니다.")
