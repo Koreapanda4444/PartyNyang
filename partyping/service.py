@@ -1,0 +1,368 @@
+from __future__ import annotations
+
+import time
+import uuid
+
+from sqlalchemy import delete, insert, select, update
+
+from .db import games, guilds, outbox, parties
+from .domain import (
+    Actor,
+    Party,
+    default_settings,
+    require,
+    validate_party,
+    validate_settings,
+)
+
+
+class Service:
+    def __init__(self, db, clock=time.time):
+        self.db, self.clock = db, clock
+
+    def settings(self, guild_id, conn=None):
+        if conn is None:
+            with self.db.engine.connect() as c:
+                return self.settings(str(guild_id), c)
+        data = conn.execute(
+            select(guilds.c.settings).where(guilds.c.id == str(guild_id))
+        ).scalar_one_or_none()
+        result = default_settings()
+        result.update(data or {})
+        return result
+
+    def is_manager(self, actor, settings):
+        return actor.admin or bool(set(actor.roles) & set(settings["manager_roles"]))
+
+    def authorize(self, p, actor, action, settings):
+        require(p.guild_id == actor.guild_id, "다른 서버의 모집에는 접근할 수 없습니다.")
+        if action in {"join", "leave", "ready", "resign"}:
+            return
+        if action == "adopt":
+            require(actor.admin and not p.leader, "모집장이 없는 모집만 서버 관리자가 인수할 수 있습니다.")
+            return
+        if action in {"deputy_add", "deputy_remove", "transfer", "cancel", "delete"}:
+            require(actor.id == p.leader or actor.admin, "모집장 또는 서버 관리자만 사용할 수 있습니다.")
+        else:
+            require(
+                actor.id == p.leader or actor.id in p.deputies or self.is_manager(actor, settings),
+                "모집장, 부모집장 또는 서버 관리 권한이 필요합니다.",
+            )
+
+    def configure(self, actor, patch):
+        require(actor.admin, "서버 관리자만 설정을 변경할 수 있습니다.")
+        with self.db.transaction() as c:
+            s = self.settings(actor.guild_id, c)
+            require(set(patch) <= set(s), "지원하지 않는 설정 항목입니다.")
+            s.update(patch)
+            validate_settings(s)
+            c.execute(delete(guilds).where(guilds.c.id == actor.guild_id))
+            c.execute(insert(guilds).values(id=actor.guild_id, settings=s))
+        return s
+
+    def get(self, party_id, guild_id=None, conn=None):
+        if conn is None:
+            with self.db.engine.connect() as c:
+                return self.get(party_id, guild_id, c)
+        data = conn.execute(select(parties.c.data).where(parties.c.id == party_id)).scalar_one_or_none()
+        require(data is not None, "모집을 찾을 수 없습니다.")
+        p = Party.load(data)
+        require(guild_id is None or p.guild_id == str(guild_id), "다른 서버의 모집에는 접근할 수 없습니다.")
+        return p
+
+    def list(self, guild_id=None, active=False):
+        with self.db.engine.connect() as c:
+            query = select(parties.c.data)
+            if guild_id is not None:
+                query = query.where(parties.c.guild_id == str(guild_id))
+            rows = [Party.load(row) for row in c.execute(query).scalars()]
+            return [p for p in rows if (not active or p.active) and p.phase != "deleted"]
+
+    def save(self, c, p):
+        p.revision += 1
+        p.dirty = True
+        c.execute(update(parties).where(parties.c.id == p.id).values(data=p.dump()))
+
+    def emit(self, c, p, kind, payload=None):
+        c.execute(
+            insert(outbox).values(
+                party_id=p.id,
+                kind=kind,
+                payload=payload or {},
+                created=self.clock(),
+                state="pending",
+                attempts=0,
+            )
+        )
+
+    def game_list(self, guild_id):
+        with self.db.engine.connect() as c:
+            return list(
+                c.execute(
+                    select(games).where(games.c.guild_id == str(guild_id)).order_by(games.c.name)
+                ).mappings()
+            )
+
+    def game_edit(self, actor, name, role_id=None, *, new_name=None, remove=False):
+        require(actor.admin, "서버 관리자만 게임을 관리할 수 있습니다.")
+        require(0 < len(name.strip()) <= 100, "게임 이름은 1~100자입니다.")
+        with self.db.transaction() as c:
+            if remove:
+                c.execute(delete(games).where(games.c.guild_id == actor.guild_id, games.c.name == name))
+                return
+            target = new_name or name
+            require(0 < len(target.strip()) <= 100, "게임 이름은 1~100자입니다.")
+            if new_name and new_name != name:
+                require(
+                    c.execute(
+                        select(games).where(games.c.guild_id == actor.guild_id, games.c.name == target)
+                    ).first()
+                    is None,
+                    "이미 등록된 게임 이름입니다.",
+                )
+            c.execute(delete(games).where(games.c.guild_id == actor.guild_id, games.c.name == name))
+            c.execute(insert(games).values(guild_id=actor.guild_id, name=target, role_id=role_id))
+
+    def create(self, actor: Actor, channel_id, game, title, capacity, **options):
+        now = self.clock()
+        with self.db.transaction() as c:
+            s = self.settings(actor.guild_id, c)
+            require(
+                not s["creator_roles"] or actor.admin or bool(set(actor.roles) & set(s["creator_roles"])),
+                "모집 생성 역할이 필요합니다.",
+            )
+            existing = [
+                Party.load(x)
+                for x in c.execute(
+                    select(parties.c.data).where(parties.c.guild_id == actor.guild_id)
+                ).scalars()
+            ]
+            require(
+                sum(p.active and p.leader == actor.id for p in existing) < s["concurrent_limit"],
+                "동시 모집 생성 제한에 도달했습니다.",
+            )
+            p = Party(
+                id=uuid.uuid4().hex[:16],
+                guild_id=actor.guild_id,
+                channel_id=str(channel_id),
+                leader=actor.id,
+                game=game.strip(),
+                title=title.strip(),
+                capacity=capacity,
+                created_at=now,
+                reminder_enabled=s["reminder_enabled"],
+                reminder_minutes=s["reminder_minutes"],
+                delete_previous=s["delete_previous"],
+                repeat_mentions=s["repeat_mentions"],
+            )
+            if s["default_voice"]:
+                p.voice = {"common": s["default_voice"]}
+            if s["auto_close_minutes"]:
+                p.closes_at = now + s["auto_close_minutes"] * 60
+            for key, value in options.items():
+                require(
+                    key
+                    in {
+                        "description",
+                        "starts_at",
+                        "closes_at",
+                        "mention_role",
+                        "reminder_minutes",
+                        "reminder_enabled",
+                        "voice",
+                    },
+                    "잘못된 생성 옵션입니다.",
+                )
+                setattr(p, key, value)
+            validate_party(p, s)
+            require(not p.closes_at or p.closes_at > now, "마감 시간은 미래여야 합니다.")
+            require(not p.starts_at or p.starts_at > now, "시작 시간은 미래여야 합니다.")
+            if p.reminder_enabled:
+                p.next_reminder = now + p.reminder_minutes * 60
+            c.execute(insert(parties).values(id=p.id, guild_id=p.guild_id, data=p.dump()))
+            self.emit(c, p, "created")
+        return p
+
+    def execute(self, party_id, actor, action, *, expected_revision=None, **args):
+        now = self.clock()
+        with self.db.transaction() as c:
+            p = self.get(party_id, actor.guild_id, c)
+            s = self.settings(p.guild_id, c)
+            self.authorize(p, actor, action, s)
+            require(p.active or action == "delete", "종료·취소된 모집은 변경할 수 없습니다.")
+            if expected_revision is not None:
+                require(
+                    p.revision == expected_revision,
+                    "다른 관리자가 먼저 변경했습니다. 메뉴를 다시 열어 주세요.",
+                )
+            old_members = p.participants.copy()
+            was_full = len(p.participants) == p.capacity
+            was_ready = p.ready_active and bool(p.participants) and set(p.ready) == set(p.participants)
+            was_remindable = p.remindable
+            self._apply(c, p, actor, action, args, s, now)
+            promoted = []
+            if p.active:
+                while p.waiting and len(p.participants) < p.capacity:
+                    u = p.waiting.pop(0)
+                    p.participants.append(u)
+                    promoted.append(u)
+            p.reconcile(old_members)
+            if p.reminder_enabled and p.remindable and (not was_remindable or p.next_reminder is None):
+                p.next_reminder = now + p.reminder_minutes * 60
+            if promoted:
+                self.emit(c, p, "promoted", {"users": promoted})
+            if not was_full and len(p.participants) == p.capacity and p.active:
+                self.emit(c, p, "full")
+            all_ready = p.ready_active and bool(p.participants) and set(p.ready) == set(p.participants)
+            if all_ready and not was_ready:
+                self.emit(c, p, "ready")
+            validate_party(p, s)
+            self.save(c, p)
+        return p
+
+    def _apply(self, c, p, actor, action, a, s, now):
+        handler = getattr(self, "_" + action, None)
+        require(handler is not None, "지원하지 않는 작업입니다.")
+        handler(c, p, actor, a, s, now)
+
+    def _join(self, c, p, actor, a, s, now):
+        require(p.accepting, "현재 신규 참가를 받지 않습니다.")
+        self._add(c, p, actor, {"user": actor.id}, s, now)
+
+    def _add(self, c, p, actor, a, s, now):
+        user = str(a["user"])
+        require(user not in p.participants + p.waiting, "이미 참가 또는 대기 중입니다.")
+        (p.participants if len(p.participants) < p.capacity else p.waiting).append(user)
+
+    def _leave(self, c, p, actor, a, s, now):
+        self._remove(c, p, actor, {"user": actor.id}, s, now)
+
+    def _remove(self, c, p, actor, a, s, now):
+        user = str(a["user"])
+        require(user in p.participants + p.waiting, "참가 또는 대기 중인 사용자가 아닙니다.")
+        p.participants = [u for u in p.participants if u != user]
+        p.waiting = [u for u in p.waiting if u != user]
+
+    def _queue(self, c, p, actor, a, s, now):
+        users = list(map(str, a["users"]))
+        require(
+            len(users) == len(set(users)) and set(users) == set(p.waiting),
+            "모든 대기자를 중복 없이 지정하세요.",
+        )
+        p.waiting = users
+
+    def _edit(self, c, p, actor, a, s, now):
+        allowed = {"game", "title", "description", "starts_at", "closes_at"}
+        require(set(a) <= allowed, "수정할 수 없는 필드입니다.")
+        if "game" in a and a["game"] != p.game:
+            self._team_reset(c, p, actor, {}, s, now)
+        if "starts_at" in a and a["starts_at"] != p.starts_at:
+            p.soon_sent_for = None
+            self.emit(c, p, "schedule")
+        for key, value in a.items():
+            setattr(p, key, value)
+
+    def _capacity(self, c, p, actor, a, s, now):
+        capacity = int(a["capacity"])
+        require(1 <= capacity <= s["max_capacity"], "서버 최대 인원을 확인하세요.")
+        keep = a.get("keep")
+        if keep is not None:
+            keep = list(map(str, keep))
+            require(
+                len(keep) == len(set(keep)) and set(keep) <= set(p.participants) and len(keep) <= capacity,
+                "유지할 참가자 또는 정원을 확인하세요.",
+            )
+            ordered = [u for u in p.participants if u in keep] + [u for u in p.participants if u not in keep]
+        else:
+            ordered = p.participants.copy()
+        if len(ordered) > capacity:
+            p.participants, overflow = ordered[:capacity], ordered[capacity:]
+            p.waiting = overflow + p.waiting
+        p.capacity = capacity
+        if p.teams:
+            p.team_confirmed = False
+            p.team_stale = True
+        self.emit(c, p, "capacity")
+
+    def _deputy_add(self, c, p, actor, a, s, now):
+        user = str(a["user"])
+        require(user in p.participants and user != p.leader, "부모집장은 모집장 외의 현재 참가자여야 합니다.")
+        require(user not in p.deputies, "이미 부모집장입니다.")
+        p.deputies.append(user)
+
+    def _deputy_remove(self, c, p, actor, a, s, now):
+        require(str(a["user"]) in p.deputies, "부모집장이 아닙니다.")
+        p.deputies.remove(str(a["user"]))
+
+    def _resign(self, c, p, actor, a, s, now):
+        self._deputy_remove(c, p, actor, {"user": actor.id}, s, now)
+
+    def _transfer(self, c, p, actor, a, s, now):
+        user = str(a["user"])
+        require(user in p.participants and user != p.leader, "위임할 현재 참가자를 선택하세요.")
+        old = p.leader
+        p.leader = user
+        p.deputies = [u for u in p.deputies if u != user]
+        if a.get("keep", True) and old in p.participants and old not in p.deputies:
+            p.deputies.append(old)
+
+    def _adopt(self, c, p, actor, a, s, now):
+        p.leader = actor.id
+        p.deputies = [u for u in p.deputies if u != actor.id]
+
+    def member_departed(self, guild_id, user):
+        user = str(user)
+        with self.db.transaction() as c:
+            rows = (
+                c.execute(select(parties.c.data).where(parties.c.guild_id == str(guild_id))).scalars().all()
+            )
+            for data in rows:
+                p = Party.load(data)
+                if not p.active or user not in [p.leader] + p.deputies + p.participants + p.waiting:
+                    continue
+                old = p.participants.copy()
+                p.participants = [u for u in p.participants if u != user]
+                p.waiting = [u for u in p.waiting if u != user]
+                p.deputies = [u for u in p.deputies if u != user]
+                if user == p.leader:
+                    p.leader = p.deputies.pop(0) if p.deputies else ""
+                promoted = []
+                while p.waiting and len(p.participants) < p.capacity:
+                    u = p.waiting.pop(0)
+                    p.participants.append(u)
+                    promoted.append(u)
+                p.reconcile(old)
+                if promoted:
+                    self.emit(c, p, "promoted", {"users": promoted})
+                if p.reminder_enabled and p.remindable and p.next_reminder is None:
+                    p.next_reminder = self.clock() + p.reminder_minutes * 60
+                self.save(c, p)
+
+    def _close(self, c, p, actor, a, s, now):
+        p.accepting = False
+
+    def _reopen(self, c, p, actor, a, s, now):
+        p.accepting = True
+        p.closes_at = None
+
+    def _start(self, c, p, actor, a, s, now):
+        require(p.phase == "lobby", "이미 게임이 시작되었습니다.")
+        require(
+            len(p.participants) == p.capacity or a.get("confirmed"), "정원이 부족합니다. 확인 후 시작하세요."
+        )
+        p.phase, p.accepting, p.started_at = "playing", False, now
+        p.closes_at = None
+
+    def _end(self, c, p, actor, a, s, now):
+        p.phase, p.accepting, p.ended_at = "ended", False, now
+        p.waiting, p.next_reminder, p.ready_active = [], None, False
+        c.execute(delete(outbox).where(outbox.c.party_id == p.id, outbox.c.state == "pending"))
+
+    def _cancel(self, c, p, actor, a, s, now):
+        self._end(c, p, actor, a, s, now)
+        p.phase = "cancelled"
+        self.emit(c, p, "cancelled")
+
+    def _delete(self, c, p, actor, a, s, now):
+        self._end(c, p, actor, a, s, now)
+        p.phase = "deleted"
