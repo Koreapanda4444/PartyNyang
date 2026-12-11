@@ -121,7 +121,15 @@ class ActionButton(
 
 
 def party_view(p, *, mention=None):
-    view = Card(p.title, color={"ended": 0x64748B, "cancelled": 0xC75B7A}.get(p.phase, 0x8B5CF6))
+    colors = {
+        "모집 중": 0x8B5CF6,
+        "모집 완료": 0x4F9D82,
+        "모집 마감": 0x94A3B8,
+        "게임 진행 중": 0x6D56C4,
+        "모집 종료": 0x64748B,
+        "모집 취소": 0xC75B7A,
+    }
+    view = Card(p.title, color=colors.get(p.status, 0x8B5CF6))
     state = p.status + (" · 재모집 중" if p.phase == "playing" and p.accepting else "")
     view.text(
         f"## {state}\n## {len(p.participants)}/{p.capacity}명 · 남은 자리 {max(0, p.capacity - len(p.participants))}명"
@@ -136,6 +144,8 @@ def party_view(p, *, mention=None):
     if p.deputies:
         details.append("부모집장 " + " · ".join(f"<@{u}>" for u in p.deputies[:8]))
     view.text("\n".join(details))
+    if p.phase == "lobby" and p.starts_overdue:
+        view.text("**예정 시작 시간이 지났습니다. 관리자가 실제 게임 시작을 결정합니다.**", limit=180)
     if p.description:
         view.text(safe(p.description), limit=450)
     if mention:
@@ -150,7 +160,8 @@ def party_view(p, *, mention=None):
             view.text(f"전체 {len(p.teams)}팀 · 전체 명단에서 나머지 팀을 확인하세요.", limit=120)
     elif p.teams:
         view.text(
-            "**팀 재확정 필요**" if p.team_stale else "팀 편성 미리보기 중 · 확정 후 공개됩니다.", limit=150
+            "**팀 재편성·재확정 필요**" if p.team_stale else "팀 편성 미리보기 중 · 확정 후 공개됩니다.",
+            limit=150,
         )
     if p.voice:
         if "common" in p.voice:

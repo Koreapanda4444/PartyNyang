@@ -123,6 +123,7 @@ class Party:
     phase: str = "lobby"
     accepting: bool = True
     starts_at: float | None = None
+    starts_overdue: bool = False
     closes_at: float | None = None
     started_at: float | None = None
     ended_at: float | None = None

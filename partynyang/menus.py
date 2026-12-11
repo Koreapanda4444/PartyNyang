@@ -301,6 +301,10 @@ async def roster(i, p, page=0):
                 )
                 + "\n".join(f"{idx + 1}. <@{u}>" for idx, u in enumerate(users[start : start + 40], start))
             )
+    if p.description:
+        description = discord.utils.escape_markdown(p.description)
+        for start in range(0, len(description), 1400):
+            pages.append("## 모집 설명\n" + description[start : start + 1400])
     if p.teams:
         for index, team in enumerate(p.teams):
             for start in range(0, len(team), 40):

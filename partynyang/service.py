@@ -365,6 +365,7 @@ class Service:
                 self.assign_mention(c, p, actor, automatic=True)
         if "starts_at" in a and a["starts_at"] != p.starts_at:
             p.soon_sent_for = None
+            p.starts_overdue = False
             c.execute(
                 delete(outbox).where(
                     outbox.c.party_id == p.id, outbox.c.kind == "soon", outbox.c.state == "pending"
@@ -471,6 +472,7 @@ class Service:
             len(p.participants) == p.capacity or a.get("confirmed"), "정원이 부족합니다. 확인 후 시작하세요."
         )
         p.phase, p.accepting, p.started_at = "playing", False, now
+        p.starts_overdue = False
         p.closes_at = None
 
     def _end(self, c, p, actor, a, s, now):
@@ -697,6 +699,14 @@ class Service:
                 changed = False
                 if p.closes_at and p.closes_at <= now:
                     p.accepting, p.closes_at, p.next_reminder = False, None, None
+                    changed = True
+                if (
+                    p.phase == "lobby"
+                    and p.starts_at is not None
+                    and now >= p.starts_at
+                    and not p.starts_overdue
+                ):
+                    p.starts_overdue = True
                     changed = True
                 s = self.settings(p.guild_id, c)
                 if p.reminder_minutes < s["min_reminder_minutes"]:
