@@ -91,15 +91,23 @@ class PartyPingBot(commands.Bot):
         ids = {str(message_id) for message_id in message_ids}
         for p in await asyncio.to_thread(self.service.list, str(guild_id), active=True):
             if p.message_id in ids:
-                await asyncio.to_thread(self.presenter.orphan, p.id)
-                await self.presenter.delete_reminder(p)
+                async with self.presenter.locks[p.id]:
+                    await asyncio.to_thread(self.presenter.orphan, p.id)
+                    cleaned = await self.presenter.delete_reminder(p)
+                    await asyncio.to_thread(self.service.message_state, p.id, dirty=not cleaned)
             elif p.reminder_message_id in ids:
                 await asyncio.to_thread(
                     self.service.message_state, p.id, reminder_message_id=None, reminder_message_channel=None
                 )
 
     async def on_guild_channel_delete(self, channel):
+        affected = await asyncio.to_thread(self.service.list, str(channel.guild.id), active=True)
         await asyncio.to_thread(self.service.channel_deleted, str(channel.guild.id), str(channel.id))
+        for p in affected:
+            if p.channel_id == str(channel.id):
+                async with self.presenter.locks[p.id]:
+                    cleaned = await self.presenter.delete_reminder(p)
+                    await asyncio.to_thread(self.service.message_state, p.id, dirty=not cleaned)
 
     async def on_guild_role_delete(self, role):
         await asyncio.to_thread(self.service.role_deleted, str(role.guild.id), str(role.id))

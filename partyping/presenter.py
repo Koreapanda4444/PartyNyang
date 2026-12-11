@@ -94,7 +94,10 @@ class Presenter:
                 log.warning("원본 메시지 또는 채널이 삭제됨: %s", p.id)
                 if p.active:
                     await asyncio.to_thread(self.orphan, p.id)
-                await self.delete_reminder(p)
+                if await self.delete_reminder(p):
+                    await asyncio.to_thread(self.service.mark_clean, p.id, p.revision)
+                else:
+                    await asyncio.to_thread(self.service.message_state, p.id, dirty=True)
             except discord.Forbidden:
                 log.warning("원본 메시지 접근 권한 없음: %s", p.id)
                 # dirty를 유지하여 권한이 복구되면 다시 갱신한다.

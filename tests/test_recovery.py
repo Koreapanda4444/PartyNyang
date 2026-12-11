@@ -60,3 +60,23 @@ def test_bulk_deleted_originals_stop_only_matching_recruitment(service, host):
         await bot.close()
 
     asyncio.run(run())
+
+
+def test_deleted_recruitment_channel_cleans_reminders_in_other_channel(service, host):
+    p = service.create(host, "20", "게임", "모집", 4)
+    service.message_state(p.id, message_id="123")
+    service.record_reminder(p.id, "456", "30")
+
+    async def run():
+        bot = PartyPingBot(service.db)
+        bot.service = service
+        bot.presenter = Presenter(bot)
+        bot.presenter.delete_reminder = AsyncMock(return_value=False)
+        await bot.on_guild_channel_delete(SimpleNamespace(id=20, guild=SimpleNamespace(id=10)))
+        stored = service.get(p.id)
+        assert not stored.active and not stored.accepting
+        assert stored.dirty  # 권한 복구 후 남은 리마인더 정리를 재시도한다.
+        bot.presenter.delete_reminder.assert_awaited_once()
+        await bot.close()
+
+    asyncio.run(run())
