@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import defaultdict
+from datetime import UTC, datetime
 
 import discord
 from sqlalchemy import delete, select, update
@@ -69,7 +70,9 @@ class Presenter:
                 else:
                     # 메시지 전송 성공 직후 ID 저장 전 중단된 경우 footer로 원본을 복구한다.
                     recovered = None
-                    async for msg in channel.history(limit=100):
+                    async for msg in channel.history(
+                        limit=None, after=datetime.fromtimestamp(p.created_at - 60, UTC)
+                    ):
                         if (
                             msg.author.id == self.bot.user.id
                             and msg.embeds
@@ -165,7 +168,7 @@ class Presenter:
                 allowed_mentions=discord.AllowedMentions(
                     everyone=False, users=False, roles=[discord.Object(int(role))] if role else False
                 ),
-                nonce=row["id"],
+                nonce=f"r{row['id']}",
             )
             await asyncio.to_thread(self.service.record_reminder, p.id, str(msg.id), str(channel.id))
             return
@@ -177,6 +180,10 @@ class Presenter:
         if kind == "created":
             users = []
         users = list(dict.fromkeys(users))
+        if kind == "promoted":
+            users = [u for u in users if u in p.participants]
+            if not users:
+                return
         text = f"**{EVENT_LABELS.get(kind, kind)}** · {discord.utils.escape_markdown(p.title)}"
         if p.message_id:
             text += f"\n{jump(p)}"
@@ -199,7 +206,7 @@ class Presenter:
                     users=[discord.Object(int(u)) for u in chunk],
                     roles=[discord.Object(int(role))] if role else False,
                 ),
-                nonce=row["id"] * 1000 + start,
+                nonce=f"e{row['id']}-{start}",
             )
 
     async def drain(self):

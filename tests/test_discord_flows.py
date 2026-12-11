@@ -53,8 +53,8 @@ class Channel:
     def get_partial_message(self, message_id):
         return self.messages[message_id]
 
-    async def history(self, limit):
-        for msg in reversed(list(self.messages.values())[-limit:]):
+    async def history(self, limit, after=None):
+        for msg in reversed(list(self.messages.values())[-limit:] if limit else list(self.messages.values())):
             if not msg.deleted:
                 yield msg
 

@@ -129,7 +129,8 @@ class Commands(commands.Cog):
         require(row and row["role_id"], "알림 역할이 등록된 게임을 선택하세요.")
         role = i.guild.get_role(int(row["role_id"]))
         require(role is not None, "알림 역할이 삭제되었습니다. 관리자에게 확인하세요.")
-        safe_subscription_role(role, i.guild.me)
+        if subscribe:
+            safe_subscription_role(role, i.guild.me)
         require(i.guild.me.guild_permissions.manage_roles, "봇의 역할 관리 권한이 필요합니다.")
         if subscribe:
             await i.user.add_roles(role, reason="게임 모집 알림 구독")

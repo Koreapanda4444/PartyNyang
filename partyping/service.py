@@ -114,6 +114,8 @@ class Service:
             )
 
     def game_edit(self, actor, name, role_id=None, *, new_name=None, remove=False):
+        name = name.strip()
+        new_name = new_name.strip() if new_name is not None else None
         require(actor.admin, "서버 관리자만 게임을 관리할 수 있습니다.")
         require(0 < len(name.strip()) <= 100, "게임 이름은 1~100자입니다.")
         with self.db.transaction() as c:
@@ -353,6 +355,7 @@ class Service:
                 if not p.active or user not in [p.leader] + p.deputies + p.participants + p.waiting:
                     continue
                 old = p.participants.copy()
+                was_ready = p.ready_active and bool(p.participants) and set(p.ready) == set(p.participants)
                 p.participants = [u for u in p.participants if u != user]
                 p.waiting = [u for u in p.waiting if u != user]
                 p.deputies = [u for u in p.deputies if u != user]
@@ -364,6 +367,13 @@ class Service:
                     p.participants.append(u)
                     promoted.append(u)
                 p.reconcile(old)
+                if (
+                    not was_ready
+                    and p.ready_active
+                    and p.participants
+                    and set(p.ready) == set(p.participants)
+                ):
+                    self.emit(c, p, "ready")
                 if promoted:
                     self.emit(c, p, "promoted", {"users": promoted})
                 if p.reminder_enabled and p.remindable and p.next_reminder is None:

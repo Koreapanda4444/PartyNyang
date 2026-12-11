@@ -66,6 +66,8 @@ class PartyPingBot(commands.Bot):
                     if not user or user in checked:
                         continue
                     checked.add(user)
+                    if guild.get_member(int(user)) is not None:
+                        continue
                     try:
                         await guild.fetch_member(int(user))
                     except discord.NotFound:
