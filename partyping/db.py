@@ -75,6 +75,7 @@ class Database:
         config = Config(str(root / "alembic.ini"))
         config.set_main_option("script_location", str(root / "migrations"))
         config.set_main_option("sqlalchemy.url", self.url.replace("%", "%%"))
+        config.attributes["database_url"] = self.url
         command.upgrade(config, "head")
 
     def verify_schema(self):
