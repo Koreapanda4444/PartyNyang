@@ -7,7 +7,7 @@ import discord
 from .domain import parse_time, require
 from .interactions import actor, perform, reply
 from .messages import names, stamp
-from .panels import screen
+from .panels import Frame, extras, screen, store
 from .ui import Form, Menu, confirm, ids, user_pick
 
 
@@ -127,6 +127,24 @@ async def open_party_menu(interaction, party_id, action="manage", *, tab="basic"
 
     view.select(options, selected, "변경할 항목")
     await reply(interaction, body, view=view)
+
+
+async def public_control(i, party_id, action):
+    p = await current(i, party_id)
+    service = i.client.service
+    service.authorize(p, actor(i), action, await asyncio.to_thread(service.settings, p.guild_id))
+    panel = store(i.client).acquire(i, "party:" + p.id)
+    extras(i)["panel"] = panel
+    target = Frame(open_party_menu, (p.id,), {"tab": "lifecycle"}, "모집 관리")
+    panel.current = panel.home = target
+    panel.history = []
+    await confirm(
+        i,
+        p,
+        action,
+        "게임을 시작할까요?" if action == "start" else "게임을 정상 종료할까요?",
+        **({"confirmed": True} if action == "start" else {}),
+    )
 
 
 async def edit_form(i, p, kind):

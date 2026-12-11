@@ -6,8 +6,9 @@ import re
 
 import discord
 
+from .components import Card, safe
 from .domain import Actor, RuleError, has_confirmed_teams
-from .messages import jump
+from .messages import jump, names, stamp
 from .panels import acknowledge, session
 
 log = logging.getLogger(__name__)
@@ -79,8 +80,19 @@ class ActionButton(
 ):
     def __init__(self, party_id, action, label=None, disabled=False):
         self.party_id, self.action = party_id, action
+        style = {
+            "join": discord.ButtonStyle.success,
+            "ready": discord.ButtonStyle.success,
+            "start": discord.ButtonStyle.success,
+            "leave": discord.ButtonStyle.danger,
+            "end": discord.ButtonStyle.danger,
+            "teams": discord.ButtonStyle.primary,
+            "voice": discord.ButtonStyle.primary,
+        }.get(action, discord.ButtonStyle.secondary)
         super().__init__(
-            discord.ui.Button(label=label or action, custom_id=f"pp:{party_id}:{action}", disabled=disabled)
+            discord.ui.Button(
+                label=label or action, custom_id=f"pp:{party_id}:{action}", disabled=disabled, style=style
+            )
         )
 
     @classmethod
@@ -97,37 +109,102 @@ class ActionButton(
                     else "반영했습니다."
                 )
                 await reply(interaction, text)
+            elif self.action in {"start", "end"}:
+                from .menus import public_control
+
+                await public_control(interaction, self.party_id, self.action)
             else:
                 from .menus import open_party_menu
 
-                await open_party_menu(interaction, self.party_id, self.action)
+                await open_party_menu(
+                    interaction,
+                    self.party_id,
+                    self.action,
+                    tab="lifecycle" if self.action == "ready_manage" else "basic",
+                )
         except Exception as exc:
             await report_error(interaction, exc)
 
 
-def party_view(p):
-    view = discord.ui.View(timeout=None)
-    for action, label, disabled in [
-        ("join", "참가하기", not p.active or not p.accepting),
-        ("leave", "참가 취소", not p.active),
-        ("teams", "팀 편성", not p.active),
-        (
-            "voice",
-            "통화방 입장",
-            not p.active or not p.voice or ("common" not in p.voice and not has_confirmed_teams(p)),
-        ),
-        ("manage", "관리", not p.active),
-        ("roster", "전체 명단", False),
-    ]:
-        view.add_item(ActionButton(p.id, action, label, disabled))
-    if p.ready_active and p.active:
-        view.add_item(ActionButton(p.id, "ready", "준비 완료 / 취소"))
+def party_view(p, *, mention=None):
+    view = Card(p.title, color={"ended": 0x64748B, "cancelled": 0xC75B7A}.get(p.phase, 0x8B5CF6))
+    state = p.status + (" · 재모집 중" if p.phase == "playing" and p.accepting else "")
+    view.text(
+        f"## {state}\n## {len(p.participants)}/{p.capacity}명 · 남은 자리 {max(0, p.capacity - len(p.participants))}명"
+    )
+    details = []
+    if p.game.strip().casefold() != p.title.strip().casefold():
+        details.append("**게임** " + safe(p.game))
+    details.append("**시작** " + stamp(p.starts_at))
+    if p.closes_at:
+        details.append("**마감** " + stamp(p.closes_at))
+    details.append(f"모집장 <@{p.leader}>" if p.leader else "서버 관리자 인수 필요")
+    if p.deputies:
+        details.append("부모집장 " + " · ".join(f"<@{u}>" for u in p.deputies[:8]))
+    view.text("\n".join(details))
+    if p.description:
+        view.text(safe(p.description), limit=450)
+    if mention:
+        view.text(f"<@&{mention}>")
+    view.section("참가자", names(p.participants, 400), limit=450)
+    if p.waiting:
+        view.section(f"대기 {len(p.waiting)}명", names(p.waiting, 220), limit=270)
+    if has_confirmed_teams(p):
+        for index, team in enumerate(p.teams[:4]):
+            view.section(safe(p.team_names[index]), names(team, 200), limit=260)
+        if len(p.teams) > 4:
+            view.text(f"전체 {len(p.teams)}팀 · 전체 명단에서 나머지 팀을 확인하세요.", limit=120)
+    elif p.teams:
+        view.text(
+            "**팀 재확정 필요**" if p.team_stale else "팀 편성 미리보기 중 · 확정 후 공개됩니다.", limit=150
+        )
+    if p.voice:
+        if "common" in p.voice:
+            view.text(f"**공용 통화방** <#{p.voice['common']}>")
+        elif has_confirmed_teams(p):
+            view.text(f"**팀별 통화방** {len(p.voice)}개 · 입장 버튼에서 확인하세요.")
+    if p.ready_active:
+        view.section(
+            f"준비 {len(p.ready)}/{len(p.participants)}명",
+            "미준비: " + names([u for u in p.participants if u not in p.ready], 180),
+            limit=260,
+        )
+    if p.started_at or p.ended_at:
+        view.text(f"실제 시작 {stamp(p.started_at)}\n종료 {stamp(p.ended_at)}")
+    view.text("-# 파티냥")
+    buttons = []
+    if p.active:
+        if p.accepting:
+            buttons.append(
+                ActionButton(p.id, "join", "대기열 참가" if len(p.participants) >= p.capacity else "참가하기")
+            )
+        buttons += [ActionButton(p.id, "leave", "참가 취소"), ActionButton(p.id, "teams", "팀 편성")]
+        if p.voice and ("common" in p.voice or has_confirmed_teams(p)):
+            buttons.append(ActionButton(p.id, "voice", "통화방 입장"))
+        if p.ready_active:
+            buttons.append(ActionButton(p.id, "ready", "준비 완료 / 취소"))
+        elif len(p.participants) >= p.capacity:
+            buttons.append(ActionButton(p.id, "ready_manage", "준비 확인"))
+        if p.phase == "playing":
+            buttons.append(ActionButton(p.id, "end", "게임 종료"))
+        elif len(p.participants) >= p.capacity:
+            buttons.append(ActionButton(p.id, "start", "게임 시작"))
+        buttons.append(ActionButton(p.id, "manage", "모집 관리"))
+    buttons.append(ActionButton(p.id, "roster", "전체 명단"))
+    view.controls(*buttons)
     return view
 
 
-def reminder_view(p):
-    view = discord.ui.View(timeout=None)
-    view.add_item(ActionButton(p.id, "join", "참가하기", not p.active or not p.accepting))
+def reminder_view(p, *, mention=None):
+    view = Card(p.title)
+    if p.game.strip().casefold() != p.title.strip().casefold():
+        view.text("**게임** " + safe(p.game))
+    view.text(
+        f"## {len(p.participants)}/{p.capacity}명 · 남은 자리 {max(0, p.capacity - len(p.participants))}명\n시작 {stamp(p.starts_at)}"
+    )
+    if mention:
+        view.text(f"<@&{mention}>")
+    view.controls(ActionButton(p.id, "join", "참가하기", not p.active or not p.accepting))
     if url := jump(p):
-        view.add_item(discord.ui.Button(label="원본 모집 보기", url=url))
+        view.controls(discord.ui.Button(label="원본 모집 보기", url=url))
     return view

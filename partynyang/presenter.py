@@ -9,10 +9,11 @@ import discord
 from aiohttp import ClientError
 from sqlalchemy import delete, update
 
+from .components import matches_source
 from .db import outbox, parties
 from .domain import has_confirmed_teams, require
 from .interactions import party_view, reminder_view
-from .messages import embed, jump, matches_recruitment_footer, reminder_embed
+from .messages import jump, reminder_embed
 
 log = logging.getLogger(__name__)
 EVENT_LABELS = {
@@ -66,28 +67,29 @@ class Presenter:
                         await self.delete_message(channel, p.message_id)
                 elif p.message_id:
                     await channel.get_partial_message(int(p.message_id)).edit(
-                        embed=embed(p), view=party_view(p), allowed_mentions=discord.AllowedMentions.none()
+                        content=None,
+                        embeds=[],
+                        attachments=[],
+                        view=party_view(p),
+                        allowed_mentions=discord.AllowedMentions.none(),
                     )
                 else:
                     recovered = None
                     async for msg in channel.history(
                         limit=None, after=datetime.fromtimestamp(p.created_at - 60, UTC)
                     ):
-                        if (
-                            msg.author.id == self.bot.user.id
-                            and msg.embeds
-                            and matches_recruitment_footer(msg.embeds[0].footer.text, p.id)
-                        ):
+                        if msg.author.id == self.bot.user.id and matches_source(msg, p.id):
                             recovered = msg
                             break
                     if recovered:
                         await recovered.edit(
-                            embed=embed(p),
+                            content=None,
+                            embeds=[],
+                            attachments=[],
                             view=party_view(p),
                             allowed_mentions=discord.AllowedMentions.none(),
                         )
                     msg = recovered or await channel.send(
-                        embed=embed(p),
                         view=party_view(p),
                         allowed_mentions=discord.AllowedMentions.none(),
                         nonce=int(p.id, 16),
