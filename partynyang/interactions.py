@@ -209,7 +209,14 @@ def reminder_view(p, *, mention=None):
     )
     if mention:
         view.text(f"<@&{mention}>")
-    view.controls(ActionButton(p.id, "join", "참가하기", not p.active or not p.accepting))
+    view.controls(
+        ActionButton(
+            p.id,
+            "join",
+            "대기열 참가" if len(p.participants) >= p.capacity else "참가하기",
+            not p.active or not p.accepting,
+        )
+    )
     if url := jump(p):
         view.controls(discord.ui.Button(label="원본 모집 보기", url=url))
     return view

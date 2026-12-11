@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections import defaultdict
 from datetime import UTC, datetime
 
@@ -9,7 +10,7 @@ import discord
 from aiohttp import ClientError
 from sqlalchemy import delete, update
 
-from .components import Card, matches_source, safe
+from .components import Card, matches_reminder, matches_source, safe
 from .db import outbox, parties
 from .domain import has_confirmed_teams, require
 from .interactions import party_view, reminder_view
@@ -33,6 +34,8 @@ class Presenter:
     def __init__(self, bot):
         self.bot, self.service = bot, bot.service
         self.locks = defaultdict(asyncio.Lock)
+        self.reminder_checked = set()
+        self.recovery_after = {}
 
     async def channel(self, channel_id, guild_id):
         channel = self.bot.get_channel(int(channel_id)) or await self.bot.fetch_channel(int(channel_id))
@@ -107,6 +110,9 @@ class Presenter:
                         nonce=int(p.id, 16),
                     )
                     await asyncio.to_thread(self.service.message_state, p.id, message_id=str(msg.id))
+                if p.active and p.id not in self.reminder_checked:
+                    await self.restore_reminder_views(p)
+                    self.reminder_checked.add(p.id)
                 if not p.active and not await self.delete_reminder(p):
                     return
                 await asyncio.to_thread(self.service.mark_clean, p.id, p.revision)
@@ -172,6 +178,63 @@ class Presenter:
             if channel.permissions_for(member).mention_everyone:
                 return role_id
         return None
+
+    async def restore_reminder_views(self, p):
+        rows = await asyncio.to_thread(self.service.reminder_history, p.id)
+        if p.reminder_message_id and not any(r["message_id"] == p.reminder_message_id for r in rows):
+            rows.append({"message_id": p.reminder_message_id, "channel_id": p.reminder_message_channel})
+        for row in rows:
+            if not row["channel_id"]:
+                continue
+            try:
+                channel = await self.channel(row["channel_id"], p.guild_id)
+                await channel.get_partial_message(int(row["message_id"])).edit(
+                    content=None,
+                    embeds=[],
+                    attachments=[],
+                    view=reminder_view(p),
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except discord.NotFound:
+                await asyncio.to_thread(self.service.forget_reminder, row["message_id"])
+            except discord.Forbidden:
+                log.debug("기존 리마인더의 표시를 변경할 수 없습니다: %s", row["message_id"])
+
+    async def recover_uncertain_reminders(self):
+        grouped = defaultdict(list)
+        for row in await asyncio.to_thread(self.service.reminder_recovery_jobs):
+            grouped[row["party_id"]].append(row)
+        for party_id, jobs in grouped.items():
+            if time.monotonic() < self.recovery_after.get(party_id, 0):
+                continue
+            p = await asyncio.to_thread(self.service.get, party_id)
+            settings = await asyncio.to_thread(self.service.settings, p.guild_id)
+            channels = {p.reminder_channel or settings["notification_channel"] or p.channel_id}
+            if p.reminder_message_channel:
+                channels.add(p.reminder_message_channel)
+            recovered = []
+            complete = True
+            for channel_id in channels:
+                try:
+                    channel = await self.channel(channel_id, p.guild_id)
+                    async for message in channel.history(
+                        limit=None, after=datetime.fromtimestamp(min(j["created"] for j in jobs) - 60, UTC)
+                    ):
+                        if message.author.id == self.bot.user.id and matches_reminder(message, p.id):
+                            recovered.append((str(message.id), str(channel.id)))
+                except discord.NotFound:
+                    continue
+                except (discord.HTTPException, OSError, ClientError):
+                    complete = False
+            if recovered:
+                await asyncio.to_thread(self.service.recover_reminder_ids, p.id, recovered)
+                self.reminder_checked.discard(p.id)
+            if complete:
+                for row in jobs:
+                    await asyncio.to_thread(self.service.finish_event, row["id"], "reconciled")
+                self.recovery_after.pop(p.id, None)
+            else:
+                self.recovery_after[p.id] = time.monotonic() + 60
 
     async def send_event(self, row):
         p = await asyncio.to_thread(self.service.get, row["party_id"])
@@ -282,6 +345,7 @@ class Presenter:
 
     async def tick(self):
         await asyncio.to_thread(self.service.tick)
+        await self.recover_uncertain_reminders()
         for p in await asyncio.to_thread(self.service.list, include_deleted=True):
             if p.dirty:
                 try:

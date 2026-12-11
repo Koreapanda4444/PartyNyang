@@ -857,3 +857,32 @@ class Service:
     def forget_reminder(self, message_id):
         with self.db.transaction() as c:
             c.execute(delete(reminders).where(reminders.c.message_id == message_id))
+
+    def reminder_recovery_jobs(self):
+        with self.db.engine.connect() as c:
+            return list(
+                c.execute(
+                    select(outbox).where(outbox.c.kind == "reminder", outbox.c.state == "uncertain")
+                ).mappings()
+            )
+
+    def recover_reminder_ids(self, party_id, messages):
+        with self.db.transaction() as c:
+            p = self.get(party_id, conn=c)
+            known = {
+                r.message_id
+                for r in c.execute(select(reminders.c.message_id).where(reminders.c.party_id == party_id))
+            }
+            for message_id, channel_id in messages:
+                if message_id not in known:
+                    c.execute(
+                        insert(reminders).values(
+                            party_id=party_id, message_id=message_id, channel_id=channel_id
+                        )
+                    )
+                    known.add(message_id)
+            all_rows = c.execute(select(reminders).where(reminders.c.party_id == party_id)).mappings().all()
+            if all_rows:
+                latest = max(all_rows, key=lambda r: int(r["message_id"]))
+                p.reminder_message_id, p.reminder_message_channel = latest["message_id"], latest["channel_id"]
+                self.save(c, p)

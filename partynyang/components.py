@@ -54,15 +54,6 @@ class Card(discord.ui.LayoutView):
         return self
 
 
-def from_embed(embed):
-    card = Card(embed.title or "파티냥", color=embed.color.value if embed.color else PURPLE)
-    if embed.description:
-        card.text(embed.description)
-    for field in embed.fields:
-        card.section(field.name, field.value)
-    return card
-
-
 def custom_ids(message):
     def walk(item):
         if isinstance(item, dict):
