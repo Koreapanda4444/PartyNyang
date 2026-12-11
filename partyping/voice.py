@@ -28,7 +28,7 @@ async def voice_links(i, p):
     for key, channel_id in p.voice.items():
         try:
             channel = await get_voice(i, channel_id)
-        except discord.NotFound:
+        except (discord.NotFound, discord.Forbidden):
             inaccessible += 1
             continue
         perms = channel.permissions_for(i.user)
