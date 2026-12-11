@@ -9,7 +9,7 @@ from .ui import Form, Menu, confirm, ids, user_pick
 
 
 @screen("팀 편성")
-async def open_teams(i, p):
+async def open_teams(i, p, page=0):
     view = Menu(i, p.id)
     management_tabs(view, p, "teams")
 
@@ -19,7 +19,7 @@ async def open_teams(i, p):
 
             async def submit(k, values):
                 targets = ids(values["targets"]) if values["targets"] else latest.participants
-                result = await perform(
+                await perform(
                     k,
                     p.id,
                     "team_form",
@@ -29,7 +29,7 @@ async def open_teams(i, p):
                     mode=action,
                     expected_revision=latest.revision,
                 )
-                await reply(k, "**팀 편성 미리보기**\n" + team_text(result))
+                await reply(k, "팀 편성 미리보기를 갱신했습니다. 확인 후 확정하세요.")
 
             fields = [
                 ("count", "팀 개수", len(latest.teams) or 2, True, 2),
@@ -40,8 +40,8 @@ async def open_teams(i, p):
                 Form(j, "자동 팀 편성" if action == "random" else "맞밸 팀 편성", fields, submit)
             )
         elif action == "reroll":
-            result = await perform(j, p.id, "team_form", targets=latest.targets or latest.participants)
-            await reply(j, "조건을 유지하여 재편성했습니다.\n" + team_text(result))
+            await perform(j, p.id, "team_form", targets=latest.targets or latest.participants)
+            await reply(j, "조건을 유지하여 팀 미리보기를 갱신했습니다.")
         elif action == "group_add":
 
             async def picked(k, users):
@@ -125,11 +125,7 @@ async def open_teams(i, p):
             await perform(j, p.id, "team_confirm")
             await reply(j, "팀 편성을 확정했습니다.")
         elif action == "preview":
-            await reply(
-                j,
-                ("**재편성이 필요합니다.**\n" if latest.team_stale else "**팀 편성 미리보기**\n")
-                + team_text(latest),
-            )
+            await open_teams(j, latest, page)
 
     options = [("random", "자동 무작위 편성"), ("balance", "맞밸 편성"), ("group_add", "맞밸 그룹 추가")]
     if p.groups:
@@ -147,10 +143,23 @@ async def open_teams(i, p):
             ("reset", "팀 편성 초기화"),
         ]
     view.select(options, selected)
+    if page:
+
+        async def previous(j):
+            await open_teams(j, await current(j, p.id), page - 1)
+
+        view.button("이전 팀", previous)
+    if (page + 1) * 4 < len(p.teams):
+
+        async def following(j):
+            await open_teams(j, await current(j, p.id), page + 1)
+
+        view.button("다음 팀", following)
     mode = "맞밸" if p.team_mode == "balance" else "자동 무작위"
     await reply(
         i,
-        f"현재 방식: {mode} · 맞밸 그룹 {len(p.groups)}개 · 고정 {len(p.locks)}명\n" + team_text(p),
+        f"현재 방식: {mode} · 맞밸 그룹 {len(p.groups)}개 · 고정 {len(p.locks)}명\n"
+        + team_text(p, page=page),
         view=view,
     )
 

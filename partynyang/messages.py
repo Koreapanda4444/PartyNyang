@@ -23,16 +23,21 @@ def names(users, limit=800):
     return "\n".join(lines) or "없음"
 
 
-def team_text(p, limit=1600):
+def team_text(p, limit=1600, *, page=0):
     lines = []
-    for i, team in enumerate(p.teams):
+    first = page * 4
+    for i, team in enumerate(p.teams[first : first + 4], first):
         label = discord.utils.escape_markdown(p.team_names[i])
-        line = f"**{label}**: " + ", ".join(f"<@{u}>" + (" (고정)" if u in p.locks else "") for u in team)
-        if len("\n".join(lines + [line])) > limit:
-            lines.append("나머지 팀은 전체 명단에서 확인하세요.")
-            break
-        lines.append(line)
-    return "\n".join(lines) or "아직 편성하지 않았습니다."
+        members = ", ".join(f"<@{u}>" + (" (고정)" if u in p.locks else "") for u in team)
+        if len(members) > 260:
+            members = members[:230] + "… 전체 명단에서 확인"
+        state = "확정" if has_confirmed_teams(p) else "미확정"
+        voice = p.voice.get("common") or p.voice.get(str(i))
+        lines.append(
+            f"## {label} · {state}\n{members or '빈자리'}" + (f"\n통화방 <#{voice}>" if voice else "")
+        )
+    text = "\n\n".join(lines) or "아직 편성하지 않았습니다."
+    return text[:limit]
 
 
 def jump(p):

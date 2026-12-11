@@ -265,10 +265,17 @@ async def ready_menu(i, p):
         await perform(j, p.id, action)
         await reply(j, "준비 확인을 변경했습니다.")
 
-    view.select([("ready_start", "준비 확인 시작 / 초기화"), ("ready_cancel", "준비 확인 취소")], selected)
+    async def start(j):
+        await selected(j, "ready_start")
+
+    async def cancel(j):
+        await selected(j, "ready_cancel")
+
+    view.button("준비 확인 시작 / 초기화", start, style=discord.ButtonStyle.success)
+    view.button("준비 확인 취소", cancel, style=discord.ButtonStyle.danger)
     await reply(
         i,
-        f"준비 {len(p.ready)}/{len(p.participants)}명\n미준비:\n"
+        f"## 준비 {len(p.ready)}/{len(p.participants)}명\n\n완료: {names(p.ready, 500)}\n\n미준비:\n"
         + names([u for u in p.participants if u not in p.ready], 1400),
         view=view,
     )
@@ -291,7 +298,7 @@ async def roster(i, p, page=0):
         for index, team in enumerate(p.teams):
             for start in range(0, len(team), 40):
                 pages.append(
-                    f"**{discord.utils.escape_markdown(p.team_names[index])}** · {'확정' if p.team_confirmed else '미확정'}\n"
+                    f"## {discord.utils.escape_markdown(p.team_names[index])} · {'확정' if p.team_confirmed else '미확정'}\n"
                     + names(team[start : start + 40], 1500)
                 )
     if p.groups:
