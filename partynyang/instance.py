@@ -1,8 +1,11 @@
 from pathlib import Path
 
+from .config import resolve_database_url
+
 
 class InstanceLock:
     def __init__(self, database_url):
+        database_url = resolve_database_url(database_url)
         if not database_url.startswith("sqlite:///") or ":memory:" in database_url:
             raise ValueError("실행에는 파일 기반 SQLite URL이 필요합니다.")
         self.path = Path(database_url.removeprefix("sqlite:///") + ".lock")

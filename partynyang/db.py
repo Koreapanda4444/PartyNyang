@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import os
 from contextlib import contextmanager
 from pathlib import Path
 
 from sqlalchemy import JSON, Column, Float, Integer, MetaData, String, Table, create_engine, event, text
 from sqlalchemy.pool import StaticPool
+
+from .config import resolve_database_url
 
 metadata = MetaData()
 guilds = Table(
@@ -40,7 +41,7 @@ outbox = Table(
 
 class Database:
     def __init__(self, url=None):
-        self.url = url or os.getenv("DATABASE_URL", "sqlite:///data/partynyang.sqlite3")
+        self.url = resolve_database_url(url)
         if self.url.startswith("sqlite:///") and ":memory:" not in self.url:
             Path(self.url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
         kwargs = {"poolclass": StaticPool} if ":memory:" in self.url else {}

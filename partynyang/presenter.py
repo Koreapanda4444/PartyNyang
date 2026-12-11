@@ -11,7 +11,7 @@ from sqlalchemy import delete, select, update
 from .db import outbox, parties
 from .domain import Party, require
 from .interactions import party_view, reminder_view
-from .messages import embed, jump, reminder_embed
+from .messages import embed, jump, matches_recruitment_footer, reminder_embed
 
 log = logging.getLogger(__name__)
 EVENT_LABELS = {
@@ -75,10 +75,16 @@ class Presenter:
                         if (
                             msg.author.id == self.bot.user.id
                             and msg.embeds
-                            and msg.embeds[0].footer.text == f"PartyNyang · {p.id}"
+                            and matches_recruitment_footer(msg.embeds[0].footer.text, p.id)
                         ):
                             recovered = msg
                             break
+                    if recovered:
+                        await recovered.edit(
+                            embed=embed(p),
+                            view=party_view(p),
+                            allowed_mentions=discord.AllowedMentions.none(),
+                        )
                     msg = recovered or await channel.send(
                         embed=embed(p),
                         view=party_view(p),

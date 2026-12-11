@@ -84,7 +84,7 @@ def embed(p: Party):
         result.add_field(
             name="진행 기록", value=f"실제 시작 {stamp(p.started_at)}\n종료 {stamp(p.ended_at)}", inline=False
         )
-    result.set_footer(text=f"PartyNyang · {p.id}")
+    result.set_footer(text=recruitment_footer(p.id))
     if len(result) > 5900:
         overflow = len(result) - 5900
         result.description = (result.description or "")[
@@ -106,3 +106,11 @@ def reminder_embed(p):
     result.add_field(name="시작", value=stamp(p.starts_at))
     result.set_footer(text=f"원본 모집 · {p.id}")
     return result
+
+
+def recruitment_footer(party_id):
+    return f"파티냥 · {party_id}"
+
+
+def matches_recruitment_footer(text, party_id):
+    return text in {f"{name} · {party_id}" for name in ("파티냥", "PartyNyang", "PartyPingBot")}

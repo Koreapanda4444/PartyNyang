@@ -1,15 +1,13 @@
-import os
 from pathlib import Path
 
 from alembic import context
 from sqlalchemy import create_engine
 
+from partynyang.config import resolve_database_url
 from partynyang.db import metadata
 
 config = context.config
-url = config.attributes.get("database_url") or os.getenv(
-    "DATABASE_URL", config.get_main_option("sqlalchemy.url")
-)
+url = resolve_database_url(config.attributes.get("database_url") or config.get_main_option("sqlalchemy.url"))
 if context.is_offline_mode():
     context.configure(url=url, target_metadata=metadata, literal_binds=True)
     with context.begin_transaction():
