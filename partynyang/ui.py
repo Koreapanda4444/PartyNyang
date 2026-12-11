@@ -4,19 +4,49 @@ import asyncio
 
 import discord
 
+from .components import Card
 from .domain import require
 from .interactions import actor, perform, reply, report_error
+from .panels import acknowledge, extras, screen, session, store
 
 
-class Menu(discord.ui.View):
+class Menu(Card):
     def __init__(self, interaction, party_id=None, *, admin=False, timeout=600):
         super().__init__(timeout=timeout)
         self.owner = interaction.user.id
         self.party_id, self.admin = party_id, admin
+        self.panel = session(interaction) or store(interaction.client).acquire(
+            interaction, "party:" + party_id if party_id else "menu"
+        )
+        extras(interaction)["panel"] = self.panel
+        self.panel.sequence += 1
+        self.generation = self.panel.sequence
+        self.widgets = []
+
+    def add_item(self, item):
+        if hasattr(item, "custom_id") and not (isinstance(item, discord.ui.Button) and item.url):
+            item.custom_id = f"pn:panel:{self.panel.id}:{self.generation}:{len(self.widgets)}"
+        self.widgets.append(item)
+        return self
+
+    def compose(self, content, notice=""):
+        self.box.clear_items()
+        title = self.panel.current.title if self.panel.current else "파티냥"
+        self.text("# " + title, limit=150)
+        if notice:
+            self.text("**" + notice + "**", limit=500)
+        self.text(content or "", limit=3000)
+        self.controls(*self.widgets)
+        return self
 
     async def interaction_check(self, interaction):
         try:
             require(interaction.user.id == self.owner, "이 메뉴를 연 사용자만 조작할 수 있습니다.")
+            require(
+                not self.panel.closed and (self.panel.view is None or self.panel.view is self),
+                "화면이 변경되거나 만료되었습니다. 패널을 다시 열어 주세요.",
+            )
+            extras(interaction)["panel"] = self.panel
             a = actor(interaction)
             if self.admin:
                 require(a.admin, "서버 관리자만 사용할 수 있습니다.")
@@ -29,6 +59,9 @@ class Menu(discord.ui.View):
         except Exception as exc:
             await report_error(interaction, exc)
             return False
+
+    async def on_timeout(self):
+        await self.panel.close()
 
     async def on_error(self, interaction, error, item):
         await report_error(interaction, error)
@@ -57,6 +90,15 @@ class Form(discord.ui.Modal):
     def __init__(self, interaction, title, fields, callback):
         super().__init__(title=title, timeout=600)
         self.owner, self.submit = interaction.user.id, callback
+        self.panel = session(interaction)
+        self.return_frame = self.panel.current if self.panel else None
+        if (
+            self.panel
+            and self.panel.history
+            and self.return_frame
+            and self.return_frame.callback.__name__ in {"user_pick", "channel_pick", "role_pick"}
+        ):
+            self.return_frame = self.panel.history[-1]
         self.inputs = {}
         for key, label, default, required, max_length in fields:
             field = discord.ui.TextInput(
@@ -71,31 +113,37 @@ class Form(discord.ui.Modal):
 
     async def on_submit(self, interaction):
         require(interaction.user.id == self.owner, "이 입력 창을 연 사용자만 제출할 수 있습니다.")
+        if self.panel:
+            require(not self.panel.closed, "이 패널은 만료되었습니다. 다시 열어 주세요.")
+            extras(interaction)["panel"] = self.panel
+            self.panel.current = self.return_frame
         await self.submit(interaction, {k: str(v).strip() for k, v in self.inputs.items()})
 
     async def on_error(self, interaction, error):
         await report_error(interaction, error)
 
 
+@screen("확인")
 async def confirm(interaction, p, action, label, **args):
     view = Menu(interaction, p.id)
 
     async def yes(i):
         await perform(i, p.id, action, expected_revision=p.revision, **args)
-        for item in view.children:
-            item.disabled = True
-        if i.message:
-            await i.message.edit(view=view)
+        if session(i) and session(i).history:
+            session(i).current = session(i).history.pop()
         await reply(i, "반영했습니다.")
 
     async def no(i):
-        await i.response.edit_message(content="작업을 취소했습니다.", view=None)
+        if session(i) and session(i).history:
+            session(i).current = session(i).history.pop()
+        await reply(i, "작업을 취소했습니다.")
 
     view.button("확인", yes, style=discord.ButtonStyle.danger)
     view.button("돌아가기", no)
     await reply(interaction, label, view=view)
 
 
+@screen("사용자 선택")
 async def user_pick(interaction, p, title, callback, minimum=1, maximum=1):
     view = Menu(interaction, p.id)
     item = discord.ui.UserSelect(placeholder=title, min_values=minimum, max_values=maximum)
@@ -116,6 +164,7 @@ async def user_pick(interaction, p, title, callback, minimum=1, maximum=1):
     await reply(interaction, title, view=view)
 
 
+@screen("채널 선택")
 async def channel_pick(interaction, p, title, callback, *, voice=True, maximum=1, admin=False, minimum=1):
     view = Menu(interaction, p.id if p else None, admin=admin)
     item = discord.ui.ChannelSelect(
@@ -126,7 +175,7 @@ async def channel_pick(interaction, p, title, callback, *, voice=True, maximum=1
     )
 
     async def chosen(i):
-        await i.response.defer(ephemeral=True, thinking=True)
+        await acknowledge(i)
         channels = []
         for value in item.values:
             channel = i.guild.get_channel(value.id) or await i.guild.fetch_channel(value.id)
@@ -146,6 +195,7 @@ async def channel_pick(interaction, p, title, callback, *, voice=True, maximum=1
     await reply(interaction, title, view=view)
 
 
+@screen("역할 선택")
 async def role_pick(interaction, title, callback, *, minimum=0, maximum=25):
     view = Menu(interaction, admin=True)
     item = discord.ui.RoleSelect(placeholder=title, min_values=minimum, max_values=maximum)

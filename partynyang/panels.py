@@ -1,0 +1,264 @@
+from __future__ import annotations
+
+import asyncio
+import secrets
+import time
+from dataclasses import dataclass
+from functools import wraps
+
+import discord
+
+from .components import Card, clipped
+from .domain import Party, require
+
+
+def extras(interaction):
+    if not hasattr(interaction, "extras"):
+        interaction.extras = {}
+    return interaction.extras
+
+
+def store(client):
+    if not hasattr(client, "panels"):
+        client.panels = PanelStore(client)
+    return client.panels
+
+
+def session(interaction):
+    return extras(interaction).get("panel")
+
+
+async def acknowledge(interaction, *, ephemeral=True):
+    if not interaction.response.is_done():
+        await interaction.response.defer(
+            ephemeral=ephemeral, thinking=not bool(getattr(interaction, "message", None))
+        )
+
+
+@dataclass
+class Frame:
+    callback: object
+    args: tuple
+    kwargs: dict
+    title: str
+
+    def key(self):
+        def identity(value):
+            if isinstance(value, Party):
+                return value.id
+            try:
+                hash(value)
+                return value
+            except TypeError:
+                return repr(value)
+
+        return (
+            self.callback,
+            tuple(identity(v) for v in self.args),
+            tuple((k, identity(v)) for k, v in self.kwargs.items()),
+        )
+
+    async def run(self, interaction):
+        service = interaction.client.service
+        args = tuple(
+            [
+                await asyncio.to_thread(service.get, v.id, str(interaction.guild_id))
+                if isinstance(v, Party)
+                else v
+                for v in self.args
+            ]
+        )
+        extras(interaction)["panel_refresh"] = True
+        return await self.callback(interaction, *args, **self.kwargs)
+
+
+def screen(title):
+    def decorate(callback):
+        @wraps(callback)
+        async def wrapped(interaction, *args, **kwargs):
+            current = session(interaction)
+            if current is None or current.closed:
+                scope = callback.__name__
+                for arg in args:
+                    if isinstance(arg, Party):
+                        scope = "party:" + arg.id
+                        break
+                    if isinstance(arg, str) and len(arg) == 16 and all(c in "0123456789abcdef" for c in arg):
+                        scope = "party:" + arg
+                        break
+                current = store(interaction.client).acquire(interaction, scope)
+            extras(interaction)["panel"] = current
+            frame = Frame(wrapped, args, kwargs, title)
+            current.enter(frame, remember=not extras(interaction).pop("panel_refresh", False))
+            return await callback(interaction, *args, **kwargs)
+
+        return wrapped
+
+    return decorate
+
+
+class PanelStore:
+    def __init__(self, client):
+        self.client = client
+        self.sessions = {}
+        self.keys = {}
+
+    def acquire(self, interaction, scope):
+        key = (str(interaction.guild_id), interaction.user.id, scope)
+        old = self.sessions.get(self.keys.get(key))
+        if old and not old.closed and time.monotonic() - old.touched < 600:
+            return old
+        current = Panel(self, key)
+        self.sessions[current.id] = current
+        self.keys[key] = current.id
+        self.prune()
+        return current
+
+    def prune(self):
+        for sid, item in list(self.sessions.items()):
+            if time.monotonic() - item.touched > 900 or item.closed:
+                self.sessions.pop(sid, None)
+                if self.keys.get(item.key) == sid:
+                    self.keys.pop(item.key, None)
+
+
+class Panel:
+    def __init__(self, registry, key):
+        self.registry, self.key = registry, key
+        self.id = secrets.token_hex(6)
+        self.owner = key[1]
+        self.guild_id = key[0]
+        self.current = self.home = self.good_frame = None
+        self.history = []
+        self.notice = ""
+        self.message_id = None
+        self.editor = self.remover = None
+        self.view = None
+        self.content = ""
+        self.closed = False
+        self.sequence = 0
+        self.touched = time.monotonic()
+        self.lock = asyncio.Lock()
+
+    def enter(self, frame, *, remember=True):
+        if self.current and frame.key() != self.current.key() and remember:
+            self.history.append(self.current)
+            self.history = self.history[-25:]
+            self.notice = ""
+        self.current = frame
+        if self.home is None:
+            self.home = frame
+
+    async def refresh(self, interaction):
+        extras(interaction)["panel"] = self
+        if self.current:
+            return await self.current.run(interaction)
+
+    async def show(self, interaction, view, content):
+        require(
+            interaction.user.id == self.owner and str(interaction.guild_id) == self.guild_id,
+            "이 패널을 연 사용자만 조작할 수 있습니다.",
+        )
+        async with self.lock:
+            view.compose(content, self.notice)
+            payload = dict(
+                content=None,
+                embeds=[],
+                attachments=[],
+                view=view,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            incoming = getattr(interaction, "message", None)
+            same = incoming is not None and incoming.id == self.message_id
+            response_type = getattr(interaction.response, "type", None)
+            if same:
+                if not interaction.response.is_done():
+                    await interaction.response.edit_message(**payload)
+                elif response_type == discord.InteractionResponseType.deferred_channel_message:
+                    if self.editor:
+                        await self.editor(**payload)
+                        await self._remove_loading(interaction)
+                else:
+                    await interaction.edit_original_response(**payload)
+                self.editor = interaction.edit_original_response
+                self.remover = interaction.delete_original_response
+            else:
+                reused = False
+                if self.message_id is not None and self.editor:
+                    await acknowledge(interaction)
+                    try:
+                        await self.editor(**payload)
+                        await self._remove_loading(interaction)
+                        reused = True
+                    except (discord.NotFound, discord.Forbidden):
+                        self.message_id = None
+                if not reused:
+                    if not interaction.response.is_done():
+                        await interaction.response.send_message(
+                            view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+                        )
+                        message = await interaction.original_response()
+                        self.editor, self.remover = (
+                            interaction.edit_original_response,
+                            interaction.delete_original_response,
+                        )
+                    elif (
+                        getattr(interaction.response, "type", None)
+                        == discord.InteractionResponseType.deferred_channel_message
+                    ):
+                        message = await interaction.edit_original_response(**payload)
+                        self.editor, self.remover = (
+                            interaction.edit_original_response,
+                            interaction.delete_original_response,
+                        )
+                    else:
+                        message = await interaction.followup.send(
+                            view=view,
+                            ephemeral=True,
+                            wait=True,
+                            allowed_mentions=discord.AllowedMentions.none(),
+                        )
+                        self.editor, self.remover = message.edit, message.delete
+                    self.message_id = message.id
+            self.content, self.view = content, view
+            self.good_frame = self.current
+            self.touched = time.monotonic()
+
+    async def _remove_loading(self, interaction):
+        if (
+            getattr(interaction.response, "type", None)
+            == discord.InteractionResponseType.deferred_channel_message
+        ):
+            try:
+                await interaction.delete_original_response()
+            except discord.NotFound:
+                pass
+
+    async def note(self, interaction, text, *, error=False):
+        self.notice = clipped(text, 450)
+        if error and self.good_frame:
+            self.current = self.good_frame
+        if error and self.view:
+            return await self.show(interaction, self.view, self.content)
+        return await self.refresh(interaction)
+
+    async def close(self, interaction=None):
+        if interaction:
+            require(interaction.user.id == self.owner, "이 패널을 연 사용자만 닫을 수 있습니다.")
+            await acknowledge(interaction)
+        self.closed = True
+        if self.view:
+            self.view.stop()
+        try:
+            if self.remover:
+                await self.remover()
+        except (discord.NotFound, discord.Forbidden):
+            try:
+                if self.editor:
+                    await self.editor(
+                        content=None,
+                        embeds=[],
+                        view=Card("닫힌 패널").text("명령어나 원본 모집에서 다시 열 수 있습니다."),
+                    )
+            except (discord.NotFound, discord.Forbidden):
+                pass
