@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -9,7 +10,10 @@ ROOT = Path(__file__).resolve().parent.parent
 def resolve_database_url(value=None):
     configured = value or os.getenv("DATABASE_URL")
     if configured:
-        url = make_url(configured)
+        try:
+            url = make_url(configured)
+        except ArgumentError as error:
+            raise ValueError("DATABASE_URL에 올바른 SQLite 주소를 입력하세요.") from error
         if url.get_backend_name() != "sqlite" or not url.database:
             raise ValueError("DATABASE_URL에는 파일 기반 SQLite 경로를 지정하세요.")
         if url.database == ":memory:":

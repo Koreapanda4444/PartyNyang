@@ -2,3 +2,4 @@ discord.py==2.7.1
 SQLAlchemy==2.1.10
 alembic==1.20.1
 python-dotenv==1.2.4
+tzdata==2026.6; sys_platform == 'win32'
