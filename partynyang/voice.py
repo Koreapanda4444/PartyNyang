@@ -20,42 +20,82 @@ async def get_voice(interaction, channel_id):
     return channel
 
 
+def preferred_voice_keys(p, a, settings, *, all_teams=False):
+    if "common" in p.voice:
+        return ["common"]
+    require(p.team_confirmed, "팀별 통화방은 편성을 확정한 뒤 사용할 수 있습니다.")
+    check_teams(p)
+    own = next((str(n) for n, team in enumerate(p.teams) if a.id in team), None)
+    manager = (
+        a.id == p.leader
+        or a.id in p.deputies
+        or a.admin
+        or bool(set(a.roles) & set(settings["manager_roles"]))
+    )
+    require(own is not None or manager, "아직 팀에 배정되지 않았습니다. 모집장에게 확인해 주세요.")
+    if manager or all_teams:
+        return ([own] if own in p.voice else []) + [k for k in p.voice if k != own]
+    require(own in p.voice, "내 팀의 통화방이 아직 지정되지 않았습니다.")
+    return [own]
+
+
 @screen("통화방 입장")
-async def voice_links(i, p):
-    if not i.response.is_done():
-        await acknowledge(i)
+async def voice_links(i, p, all_teams=False, page=0):
+    await acknowledge(i)
     require(p.active, "종료된 모집입니다.")
-    if "common" not in p.voice:
-        require(p.team_confirmed, "팀별 통화방은 편성을 확정한 뒤 사용할 수 있습니다.")
-        check_teams(p)
+    a = actor(i)
+    settings = await asyncio.to_thread(i.client.service.settings, p.guild_id)
+    keys = preferred_voice_keys(p, a, settings, all_teams=all_teams)
     view = Menu(i)
     inaccessible = 0
-    for key, channel_id in p.voice.items():
+    own = next((str(n) for n, team in enumerate(p.teams) if a.id in team), None)
+    for key in keys[page * 10 : (page + 1) * 10]:
+        channel_id = p.voice[key]
         try:
             channel = await get_voice(i, channel_id)
         except (discord.NotFound, discord.Forbidden):
             inaccessible += 1
             continue
-        perms = channel.permissions_for(i.user)
-        bot_perms = channel.permissions_for(i.guild.me)
-        if not perms.view_channel or not perms.connect or not bot_perms.view_channel:
+        permissions = channel.permissions_for(i.user)
+        if (
+            not permissions.view_channel
+            or not permissions.connect
+            or not channel.permissions_for(i.guild.me).view_channel
+        ):
             inaccessible += 1
             continue
-        label = "공용 통화방" if key == "common" else p.team_names[int(key)]
+        label = (
+            "공용 통화방" if key == "common" else p.team_names[int(key)] + (" (내 팀)" if key == own else "")
+        )
         view.add_item(
             discord.ui.Button(label=label, url=f"https://discord.com/channels/{p.guild_id}/{channel_id}")
         )
-    require(bool(view.widgets), "접근 가능한 통화방이 없습니다. 관리자에게 설정을 요청하세요.")
-    await reply(
-        i,
-        "버튼으로 음성 채널을 여세요. 클라이언트에서 자동 연결되지 않으면 채널의 ‘음성 연결’을 누르세요."
-        + (f"\n삭제되었거나 접근할 수 없는 통화방 {inaccessible}개가 있습니다." if inaccessible else ""),
-        view=view,
-    )
+    if "common" not in p.voice and not all_teams and len(keys) == 1 and len(p.voice) > 1:
+
+        async def others(j):
+            await voice_links(j, await current(j, p.id), True)
+
+        view.button("권한이 허용된 다른 통화방", others)
+    if page:
+
+        async def previous(j):
+            await voice_links(j, await current(j, p.id), all_teams, page - 1)
+
+        view.button("이전", previous)
+    if (page + 1) * 10 < len(keys):
+
+        async def following(j):
+            await voice_links(j, await current(j, p.id), all_teams, page + 1)
+
+        view.button("다음", following)
+    text = "내 팀의 통화방을 먼저 표시합니다. 채널 링크를 연 뒤 자동 연결되지 않으면 ‘음성 연결’을 누르세요."
+    if inaccessible:
+        text += f"\n현재 페이지에서 삭제되었거나 접근할 수 없는 통화방 {inaccessible}개가 있습니다."
+    await reply(i, text, view=view)
 
 
 @screen("통화방 관리")
-async def voice_menu(i, p):
+async def voice_menu(i, p, result=None):
     view = Menu(i, p.id)
     management_tabs(view, p, "voice")
 
@@ -77,7 +117,7 @@ async def voice_menu(i, p):
         elif action == "move":
             await acknowledge(j)
             result = await move_members(j, latest)
-            await reply(j, result)
+            await voice_menu(j, await current(j, p.id), result)
 
     view.select(
         [
@@ -87,7 +127,15 @@ async def voice_menu(i, p):
         ],
         selected,
     )
-    await reply(i, "기존 음성 채널을 사용합니다. 채널 자체나 접근 권한은 변경하지 않습니다.", view=view)
+    channels = (
+        "\n".join(
+            ("공용" if k == "common" else p.team_names[int(k)]) + f": <#{v}>" for k, v in p.voice.items()
+        )
+        or "통화방 미지정"
+    )
+    await reply(
+        i, "## 현재 통화방\n" + channels + ("\n\n## 이동 결과\n" + result if result else ""), view=view
+    )
 
 
 async def move_members(i, p):
