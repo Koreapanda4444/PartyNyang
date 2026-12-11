@@ -6,10 +6,11 @@ from collections import defaultdict
 from datetime import UTC, datetime
 
 import discord
-from sqlalchemy import delete, select, update
+from aiohttp import ClientError
+from sqlalchemy import delete, update
 
 from .db import outbox, parties
-from .domain import Party, has_confirmed_teams, require
+from .domain import has_confirmed_teams, require
 from .interactions import party_view, reminder_view
 from .messages import embed, jump, matches_recruitment_footer, reminder_embed
 
@@ -106,7 +107,7 @@ class Presenter:
             except discord.Forbidden:
                 log.warning("원본 메시지 접근 권한 없음: %s", p.id)
 
-            except discord.HTTPException:
+            except (discord.HTTPException, OSError, ClientError):
                 log.exception("모집 메시지 갱신 실패: %s", p.id)
 
     async def delete_message(self, channel, message_id):
@@ -262,16 +263,10 @@ class Presenter:
 
     async def tick(self):
         await asyncio.to_thread(self.service.tick)
-        for p in await asyncio.to_thread(self.service.list):
+        for p in await asyncio.to_thread(self.service.list, include_deleted=True):
             if p.dirty:
-                await self.refresh(p.id)
-
-        with self.service.db.engine.connect() as c:
-            deleted = [
-                Party.load(d)
-                for d in c.execute(select(parties.c.data)).scalars()
-                if d["phase"] == "deleted" and d["dirty"]
-            ]
-        for p in deleted:
-            await self.refresh(p.id)
+                try:
+                    await self.refresh(p.id)
+                except (discord.HTTPException, OSError, ClientError):
+                    log.exception("모집 정리를 다음 주기에 재시도합니다: %s", p.id)
         await self.drain()

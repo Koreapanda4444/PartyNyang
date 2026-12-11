@@ -227,7 +227,8 @@ class Commands(commands.Cog):
 async def listing(i, *, mine=False, moderate=False, page=0):
     if not i.response.is_done():
         await i.response.defer(ephemeral=True, thinking=True)
-    uid = str(i.user.id)
+    a = actor(i)
+    uid = a.id
     parties = await asyncio.to_thread(i.client.service.list, str(i.guild_id), active=not mine)
     if mine:
         parties = [p for p in parties if uid == p.leader or uid in p.participants + p.waiting + p.deputies]
@@ -250,7 +251,6 @@ async def listing(i, *, mine=False, moderate=False, page=0):
     manageable = []
     s = await asyncio.to_thread(i.client.service.settings, str(i.guild_id))
     for p in shown:
-        a = actor(i)
         if a.id == p.leader or a.id in p.deputies or i.client.service.is_manager(a, s):
             manageable.append(p)
     if manageable:

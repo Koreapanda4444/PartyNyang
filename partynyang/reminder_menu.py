@@ -49,7 +49,7 @@ def safe_subscription_role(role, me):
 
     require(not privileged(role.permissions), "관리 권한이 있는 역할은 알림 구독 역할로 사용할 수 없습니다.")
     for channel in role.guild.channels:
-        allow, deny = channel.overwrites_for(role).pair()
+        allow, _ = channel.overwrites_for(role).pair()
         require(not privileged(allow), "채널 관리 권한을 부여하는 역할은 알림 구독에 사용할 수 없습니다.")
 
 

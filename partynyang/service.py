@@ -72,13 +72,13 @@ class Service:
         require(guild_id is None or p.guild_id == str(guild_id), "다른 서버의 모집에는 접근할 수 없습니다.")
         return p
 
-    def list(self, guild_id=None, active=False):
+    def list(self, guild_id=None, active=False, *, include_deleted=False):
         with self.db.engine.connect() as c:
             query = select(parties.c.data)
             if guild_id is not None:
                 query = query.where(parties.c.guild_id == str(guild_id))
             rows = [Party.load(row) for row in c.execute(query).scalars()]
-            return [p for p in rows if (not active or p.active) and p.phase != "deleted"]
+            return [p for p in rows if (not active or p.active) and (include_deleted or p.phase != "deleted")]
 
     def save(self, c, p):
         p.revision += 1
@@ -119,13 +119,13 @@ class Service:
         name = name.strip()
         new_name = new_name.strip() if new_name is not None else None
         require(actor.admin, "서버 관리자만 게임을 관리할 수 있습니다.")
-        require(0 < len(name.strip()) <= 100, "게임 이름은 1~100자입니다.")
+        require(0 < len(name) <= 100, "게임 이름은 1~100자입니다.")
         with self.db.transaction() as c:
             if remove:
                 c.execute(delete(games).where(games.c.guild_id == actor.guild_id, games.c.name == name))
                 return
             target = new_name or name
-            require(0 < len(target.strip()) <= 100, "게임 이름은 1~100자입니다.")
+            require(0 < len(target) <= 100, "게임 이름은 1~100자입니다.")
             if new_name and new_name != name:
                 require(
                     c.execute(
@@ -631,15 +631,7 @@ class Service:
                     and p.remindable
                     and (p.next_reminder is None or p.next_reminder <= now)
                 ):
-                    pending = c.execute(
-                        select(outbox.c.id).where(
-                            outbox.c.party_id == p.id,
-                            outbox.c.kind == "reminder",
-                            outbox.c.state == "pending",
-                        )
-                    ).first()
-                    if pending is None:
-                        self.emit(c, p, "reminder")
+                    self.emit(c, p, "reminder")
                     p.next_reminder = now + max(p.reminder_minutes, s["min_reminder_minutes"]) * 60
                     changed = True
                 if changed:
@@ -651,7 +643,7 @@ class Service:
             for key, value in values.items():
                 require(
                     key in {"message_id", "reminder_message_id", "reminder_message_channel", "dirty"},
-                    "内部フィールドです。",
+                    "변경할 수 없는 내부 항목입니다.",
                 )
                 setattr(p, key, value)
             c.execute(update(parties).where(parties.c.id == p.id).values(data=p.dump()))

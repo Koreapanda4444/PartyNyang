@@ -103,8 +103,7 @@ async def user_pick(interaction, p, title, callback, minimum=1, maximum=1):
     async def chosen(i):
         users = [str(u.id) for u in item.values]
 
-        for user in users:
-            member = next(u for u in item.values if str(u.id) == user)
+        for member in item.values:
             require(
                 isinstance(member, discord.Member) and member.guild.id == i.guild.id,
                 "서버 멤버를 선택하세요.",
