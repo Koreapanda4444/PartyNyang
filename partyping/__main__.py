@@ -14,10 +14,12 @@ def main():
         raise SystemExit("DISCORD_TOKEN이 없습니다. .env.example을 .env로 복사하고 토큰을 설정하세요.")
     from partyping.bot import PartyPingBot
     from partyping.db import Database
+    from partyping.instance import InstanceLock
 
     db = Database()
-    db.migrate()
-    PartyPingBot(db).run(token, log_handler=None)
+    with InstanceLock(db.url):
+        db.migrate()
+        PartyPingBot(db).run(token, log_handler=None)
 
 
 if __name__ == "__main__":

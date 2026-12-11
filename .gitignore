@@ -10,3 +10,7 @@ dist/
 data/
 *.sqlite*
 *.db*
+*.log
+*.sqlite3.lock
+*.db.lock
+.coverage
