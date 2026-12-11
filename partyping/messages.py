@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+import discord
+
+from .domain import Party
+
+
+def stamp(value):
+    return f"<t:{int(value)}:f>" if value else "미정"
+
+
+def names(users, limit=800):
+    lines, used = [], 0
+    for i, user in enumerate(users):
+        line = f"{i + 1}. <@{user}>"
+        if used + len(line) > limit:
+            lines.append(f"외 {len(users) - i}명 · 전체 명단에서 확인")
+            break
+        lines.append(line)
+        used += len(line) + 1
+    return "\n".join(lines) or "없음"
+
+
+def team_text(p, limit=1600):
+    lines = []
+    for i, team in enumerate(p.teams):
+        label = discord.utils.escape_markdown(p.team_names[i])
+        line = f"**{label}**: " + ", ".join(f"<@{u}>" + (" 📌" if u in p.locks else "") for u in team)
+        if len("\n".join(lines + [line])) > limit:
+            lines.append("나머지 팀은 전체 명단에서 확인하세요.")
+            break
+        lines.append(line)
+    return "\n".join(lines) or "아직 편성하지 않았습니다."
+
+
+def jump(p):
+    return (
+        f"https://discord.com/channels/{p.guild_id}/{p.channel_id}/{p.message_id}" if p.message_id else None
+    )
+
+
+def embed(p: Party):
+    color = 0x5865F2 if p.active else 0x747F8D
+    result = discord.Embed(
+        title=discord.utils.escape_markdown(p.title),
+        description=discord.utils.escape_markdown(p.description),
+        color=color,
+    )
+    result.add_field(
+        name="게임 · 상태", value=f"{discord.utils.escape_markdown(p.game)} · {p.status}", inline=False
+    )
+    result.add_field(name="모집장", value=f"<@{p.leader}>" if p.leader else "서버 관리자 인수 필요")
+    result.add_field(name="부모집장", value=names(p.deputies, 240))
+    result.add_field(name="일정", value=f"시작 {stamp(p.starts_at)}\n마감 {stamp(p.closes_at)}", inline=False)
+    result.add_field(
+        name=f"참가자 {len(p.participants)}/{p.capacity}", value=names(p.participants, 700), inline=False
+    )
+    result.add_field(name=f"대기자 {len(p.waiting)}명", value=names(p.waiting, 400), inline=False)
+    if p.phase == "playing":
+        result.add_field(name="신규 참가", value="모집 재개 중" if p.accepting else "마감")
+    if p.teams:
+        if p.team_confirmed:
+            # 1 field의 Discord 제한은 1024자.
+            result.add_field(name="확정된 팀", value=team_text(p, 950), inline=False)
+        else:
+            result.add_field(
+                name="팀 편성",
+                value="참가자·인원이 변경되어 재편성이 필요합니다."
+                if p.team_stale
+                else "미리보기 상태 · 관리자가 확정해야 합니다.",
+                inline=False,
+            )
+    if p.voice:
+        voice = "\n".join(
+            f"{'공용' if k == 'common' else p.team_names[int(k)]}: <#{v}>" for k, v in p.voice.items()
+        )
+        result.add_field(name="통화방", value=voice[:950], inline=False)
+    if p.ready_active:
+        result.add_field(
+            name=f"준비 {len(p.ready)}/{len(p.participants)}",
+            value="미준비: " + names([u for u in p.participants if u not in p.ready], 350),
+            inline=False,
+        )
+    if p.started_at or p.ended_at:
+        result.add_field(
+            name="진행 기록", value=f"실제 시작 {stamp(p.started_at)}\n종료 {stamp(p.ended_at)}", inline=False
+        )
+    result.set_footer(text=f"PartyPingBot · {p.id}")
+    return result
+
+
+def reminder_embed(p):
+    result = discord.Embed(
+        title=f"{discord.utils.escape_markdown(p.game)} · 모집 알림",
+        description=discord.utils.escape_markdown(p.title),
+        color=0x5865F2,
+    )
+    result.add_field(
+        name="참가 인원",
+        value=f"{len(p.participants)}/{p.capacity}명 · 남은 자리 {p.capacity - len(p.participants)}명",
+    )
+    result.add_field(name="시작", value=stamp(p.starts_at))
+    result.set_footer(text=f"원본 모집 · {p.id}")
+    return result
