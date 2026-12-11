@@ -399,3 +399,48 @@ class Service:
         p.team_confirmed, p.team_stale = False, False
         p.team_size = 0
         p.voice = {k: v for k, v in p.voice.items() if k == "common"}
+
+    def _team_confirm(self, c, p, actor, a, s, now):
+        check_teams(p)
+        p.team_confirmed = True
+        self.emit(c, p, "teams")
+
+    def _team_name(self, c, p, actor, a, s, now):
+        index = int(a["team"])
+        require(
+            0 <= index < len(p.teams) and 0 < len(a["name"].strip()) <= 50, "팀 번호 또는 이름을 확인하세요."
+        )
+        p.team_names[index] = a["name"].strip()
+
+    def _team_lock(self, c, p, actor, a, s, now):
+        user = str(a["user"])
+        if a.get("team") is None:
+            p.locks.pop(user, None)
+        else:
+            t = int(a["team"])
+            require(0 <= t < len(p.teams) and user in p.teams[t], "현재 배치된 팀에만 고정할 수 있습니다.")
+            p.locks[user] = t
+        p.team_confirmed = False
+
+    def _team_move(self, c, p, actor, a, s, now):
+        user, dest = str(a["user"]), int(a["team"])
+        require(0 <= dest < len(p.teams), "팀 번호를 확인하세요.")
+        src = next((i for i, t in enumerate(p.teams) if user in t), None)
+        require(src is not None and src != dest, "이동할 팀원을 확인하세요.")
+        swap = a.get("swap")
+        require(user not in p.locks or p.locks[user] == dest, "고정된 팀원은 먼저 고정을 해제하세요.")
+        if swap:
+            swap = str(swap)
+            require(swap in p.teams[dest], "교환할 사용자가 대상 팀에 없습니다.")
+            require(swap not in p.locks or p.locks[swap] == src, "교환할 팀원의 고정을 해제하세요.")
+            p.teams[dest].remove(swap)
+            p.teams[src].append(swap)
+        else:
+            require(len(p.teams[dest]) < p.team_size, "대상 팀이 가득 찼습니다. 팀원 교환을 사용하세요.")
+        p.teams[src].remove(user)
+        p.teams[dest].append(user)
+        if p.team_mode == "balance":
+            for group in p.groups:
+                positions = [i for u in group for i, t in enumerate(p.teams) if u in t]
+                require(len(positions) == len(set(positions)), "이 이동은 맞밸 조건과 충돌합니다.")
+        p.team_confirmed = False
