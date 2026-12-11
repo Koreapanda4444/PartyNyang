@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+
+import discord
+from discord.ext import commands, tasks
+
+from .commands import Commands
+from .interactions import ActionButton
+from .presenter import Presenter
+from .service import Service
+
+log = logging.getLogger(__name__)
+
+
+class PartyPingBot(commands.Bot):
+    def __init__(self, db):
+        intents = discord.Intents.default()
+        intents.members = True
+        super().__init__(
+            command_prefix=commands.when_mentioned,
+            intents=intents,
+            allowed_mentions=discord.AllowedMentions.none(),
+            help_command=None,
+        )
+        self.service = Service(db)
+        self.presenter = Presenter(self)
+        self._restored_members = False
+
+    async def setup_hook(self):
+        await asyncio.to_thread(self.service.restore)
+        self.add_dynamic_items(ActionButton)
+        await self.add_cog(Commands(self))
+        if dev_guild := os.getenv("DEV_GUILD_ID"):
+            guild = discord.Object(id=int(dev_guild))
+            self.tree.copy_global_to(guild=guild)
+            await self.tree.sync(guild=guild)
+        else:
+            await self.tree.sync()
+        self.worker.start()
+
+    async def on_ready(self):
+        log.info("로그인 완료: %s · 서버 %d개", self.user, len(self.guilds))
+
+    @tasks.loop(seconds=10, reconnect=True)
+    async def worker(self):
+        try:
+            if not self._restored_members:
+                await self.reconcile_members()
+                self._restored_members = True
+            await self.presenter.tick()
+        except Exception:
+            log.exception("모집 복구·예약 작업 실패. 다음 주기에 재시도합니다.")
+
+    @worker.before_loop
+    async def before_worker(self):
+        await self.wait_until_ready()
+
+    async def reconcile_members(self):
+        for guild in self.guilds:
+            checked = set()
+            for p in await asyncio.to_thread(self.service.list, str(guild.id), active=True):
+                for user in [p.leader] + p.deputies + p.participants + p.waiting:
+                    if not user or user in checked:
+                        continue
+                    checked.add(user)
+                    try:
+                        await guild.fetch_member(int(user))
+                    except discord.NotFound:
+                        await asyncio.to_thread(self.service.member_departed, str(guild.id), user)
+                    except discord.Forbidden:
+                        log.warning("서버 멤버 복구 조회 권한 없음: %s", guild.id)
+                        break
+
+    async def on_member_remove(self, member):
+        await asyncio.to_thread(self.service.member_departed, str(member.guild.id), str(member.id))
+
+    async def on_raw_message_delete(self, payload):
+        if not payload.guild_id:
+            return
+        for p in await asyncio.to_thread(self.service.list, str(payload.guild_id), active=True):
+            if p.message_id == str(payload.message_id):
+                await asyncio.to_thread(self.presenter.orphan, p.id)
+                await self.presenter.delete_reminder(p)
+            elif p.reminder_message_id == str(payload.message_id):
+                await asyncio.to_thread(
+                    self.service.message_state, p.id, reminder_message_id=None, reminder_message_channel=None
+                )
+
+    async def on_guild_channel_delete(self, channel):
+        await asyncio.to_thread(self.service.channel_deleted, str(channel.guild.id), str(channel.id))
+
+    async def on_guild_role_delete(self, role):
+        await asyncio.to_thread(self.service.role_deleted, str(role.guild.id), str(role.id))
+
+    async def on_guild_remove(self, guild):
+        for p in await asyncio.to_thread(self.service.list, str(guild.id), active=True):
+            await asyncio.to_thread(self.presenter.orphan, p.id)
+
+    async def close(self):
+        if self.worker.is_running():
+            task = self.worker.get_task()
+            self.worker.cancel()
+            if task:
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+        await super().close()
+        self.service.db.engine.dispose()

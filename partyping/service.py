@@ -601,3 +601,55 @@ class Service:
 
     def _voice_clear(self, c, p, actor, a, s, now):
         p.voice = {}
+
+    def channel_deleted(self, guild_id, channel_id):
+        with self.db.transaction() as c:
+            s = self.settings(guild_id, c)
+            for key in ["recruitment_channel", "notification_channel", "default_voice"]:
+                if s[key] == channel_id:
+                    s[key] = None
+            s["voice_channels"] = [v for v in s["voice_channels"] if v != channel_id]
+            c.execute(delete(guilds).where(guilds.c.id == guild_id))
+            c.execute(insert(guilds).values(id=guild_id, settings=s))
+            for data in (
+                c.execute(select(parties.c.data).where(parties.c.guild_id == guild_id)).scalars().all()
+            ):
+                p = Party.load(data)
+                if not p.active:
+                    continue
+                p.voice = {k: v for k, v in p.voice.items() if v != channel_id}
+                if p.reminder_channel == channel_id:
+                    p.reminder_channel = None
+                if p.channel_id == channel_id:
+                    p.phase, p.accepting, p.next_reminder = "cancelled", False, None
+                    p.ended_at = self.clock()
+                    p.waiting = []
+                    c.execute(delete(outbox).where(outbox.c.party_id == p.id, outbox.c.state == "pending"))
+                self.save(c, p)
+                if p.channel_id == channel_id:
+                    self.message_state_in(c, p, dirty=False)
+
+    def message_state_in(self, c, p, **values):
+        for key, value in values.items():
+            setattr(p, key, value)
+        c.execute(update(parties).where(parties.c.id == p.id).values(data=p.dump()))
+
+    def role_deleted(self, guild_id, role_id):
+        with self.db.transaction() as c:
+            s = self.settings(guild_id, c)
+            for key in ["creator_roles", "manager_roles"]:
+                s[key] = [r for r in s[key] if r != role_id]
+            c.execute(delete(guilds).where(guilds.c.id == guild_id))
+            c.execute(insert(guilds).values(id=guild_id, settings=s))
+            c.execute(
+                update(games)
+                .where(games.c.guild_id == guild_id, games.c.role_id == role_id)
+                .values(role_id=None)
+            )
+            for data in (
+                c.execute(select(parties.c.data).where(parties.c.guild_id == guild_id)).scalars().all()
+            ):
+                p = Party.load(data)
+                if p.mention_role == role_id:
+                    p.mention_role = None
+                    self.save(c, p)
