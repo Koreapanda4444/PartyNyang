@@ -9,11 +9,11 @@ import discord
 from aiohttp import ClientError
 from sqlalchemy import delete, update
 
-from .components import matches_source
+from .components import Card, matches_source, safe
 from .db import outbox, parties
 from .domain import has_confirmed_teams, require
 from .interactions import party_view, reminder_view
-from .messages import jump, reminder_embed
+from .messages import jump, stamp
 
 log = logging.getLogger(__name__)
 EVENT_LABELS = {
@@ -89,9 +89,21 @@ class Presenter:
                             view=party_view(p),
                             allowed_mentions=discord.AllowedMentions.none(),
                         )
+                    role = None
+                    if not recovered:
+                        settings = await asyncio.to_thread(self.service.settings, p.guild_id)
+                        target = settings["notification_channel"] or p.channel_id
+                        if (
+                            target == p.channel_id
+                            and settings["events"].get("created", True)
+                            and p.events.get("created", True)
+                        ):
+                            role = await self.mention_role(p, channel)
                     msg = recovered or await channel.send(
-                        view=party_view(p),
-                        allowed_mentions=discord.AllowedMentions.none(),
+                        view=party_view(p, mention=role),
+                        allowed_mentions=discord.AllowedMentions(
+                            everyone=False, users=False, roles=[discord.Object(int(role))] if role else False
+                        ),
                         nonce=int(p.id, 16),
                     )
                     await asyncio.to_thread(self.service.message_state, p.id, message_id=str(msg.id))
@@ -186,6 +198,12 @@ class Presenter:
         target = (
             (p.reminder_channel if kind == "reminder" else None) or s["notification_channel"] or p.channel_id
         )
+        if kind == "created":
+            if not p.message_id:
+                return False
+            if target == p.channel_id:
+                return
+
         try:
             channel = await self.channel(target, p.guild_id)
         except discord.NotFound:
@@ -199,9 +217,7 @@ class Presenter:
             if p.delete_previous:
                 await self.delete_reminder(p)
             msg = await channel.send(
-                content=f"<@&{role}>" if role else None,
-                embed=reminder_embed(p),
-                view=reminder_view(p),
+                view=reminder_view(p, mention=role),
                 allowed_mentions=discord.AllowedMentions(
                     everyone=False, users=False, roles=[discord.Object(int(role))] if role else False
                 ),
@@ -221,23 +237,21 @@ class Presenter:
             users = [u for u in users if u in p.participants]
             if not users:
                 return
-        text = f"**{EVENT_LABELS.get(kind, kind)}** · {discord.utils.escape_markdown(p.title)}"
-        if p.message_id:
-            text += f"\n{jump(p)}"
-        if kind == "schedule":
-            from .messages import stamp
-
-            text += f"\n새 시작 시간: {stamp(p.starts_at)}"
-        if kind == "capacity":
-            text += f"\n모집 정원: {p.capacity}명"
-
+        body = f"## {safe(p.title)}\n{safe(p.game)} · {p.status}\n**{len(p.participants)}/{p.capacity}명**"
+        if kind in {"schedule", "soon"}:
+            body += "\n시작 " + stamp(p.starts_at)
         for start in range(0, max(1, len(users)), 50):
             chunk = users[start : start + 50]
+            card = Card(EVENT_LABELS.get(kind, "모집 알림")).text(body)
             mentions = " ".join(f"<@{u}>" for u in chunk)
             if role and start == 0:
                 mentions += f" <@&{role}>"
+            if mentions:
+                card.text(mentions)
+            if jump(p):
+                card.controls(discord.ui.Button(label="원본 모집 보기", url=jump(p)))
             await channel.send(
-                text + ("\n" + mentions if mentions else ""),
+                view=card,
                 allowed_mentions=discord.AllowedMentions(
                     everyone=False,
                     users=[discord.Object(int(u)) for u in chunk],
@@ -247,14 +261,17 @@ class Presenter:
             )
 
     async def drain(self):
+        blocked = []
         for _ in range(50):
-            row = await asyncio.to_thread(self.service.claim_event)
+            row = await asyncio.to_thread(self.service.claim_event, exclude=blocked)
             if row is None:
                 return
             state = "done"
             try:
                 async with self.locks[row["party_id"]]:
-                    await self.send_event(row)
+                    if await self.send_event(row) is False:
+                        state = "pending"
+                        blocked.append(row["id"])
             except (discord.Forbidden, discord.NotFound):
                 state = "failed"
                 log.exception("알림 대상에 접근할 수 없습니다: %s", row["id"])

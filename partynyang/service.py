@@ -655,10 +655,15 @@ class Service:
                 p.dirty = False
                 c.execute(update(parties).where(parties.c.id == p.id).values(data=p.dump()))
 
-    def claim_event(self):
+    def claim_event(self, *, exclude=()):
         with self.db.transaction() as c:
             row = (
-                c.execute(select(outbox).where(outbox.c.state == "pending").order_by(outbox.c.id).limit(1))
+                c.execute(
+                    select(outbox)
+                    .where(outbox.c.state == "pending", outbox.c.id.not_in(exclude))
+                    .order_by(outbox.c.id)
+                    .limit(1)
+                )
                 .mappings()
                 .first()
             )
