@@ -31,7 +31,7 @@ def test_unsatisfiable_overlap_rolls_back(service, host, party):
     for pair in [["1", "2"], ["2", "3"], ["1", "3"]]:
         service.execute(party.id, host, "group_add", users=pair)
     old = service.get(party.id).dump()
-    with pytest.raises(RuleError, match="同時|동시에"):
+    with pytest.raises(RuleError, match="동시에"):
         service.execute(party.id, host, "team_form", count=2, size=2, mode="balance")
     assert service.get(party.id).dump() == old
 

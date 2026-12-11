@@ -80,13 +80,20 @@ class PartyPingBot(commands.Bot):
         await asyncio.to_thread(self.service.member_departed, str(member.guild.id), str(member.id))
 
     async def on_raw_message_delete(self, payload):
-        if not payload.guild_id:
-            return
-        for p in await asyncio.to_thread(self.service.list, str(payload.guild_id), active=True):
-            if p.message_id == str(payload.message_id):
+        if payload.guild_id:
+            await self.messages_deleted(payload.guild_id, {payload.message_id})
+
+    async def on_raw_bulk_message_delete(self, payload):
+        if payload.guild_id:
+            await self.messages_deleted(payload.guild_id, payload.message_ids)
+
+    async def messages_deleted(self, guild_id, message_ids):
+        ids = {str(message_id) for message_id in message_ids}
+        for p in await asyncio.to_thread(self.service.list, str(guild_id), active=True):
+            if p.message_id in ids:
                 await asyncio.to_thread(self.presenter.orphan, p.id)
                 await self.presenter.delete_reminder(p)
-            elif p.reminder_message_id == str(payload.message_id):
+            elif p.reminder_message_id in ids:
                 await asyncio.to_thread(
                     self.service.message_state, p.id, reminder_message_id=None, reminder_message_channel=None
                 )
