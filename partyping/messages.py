@@ -60,7 +60,6 @@ def embed(p: Party):
         result.add_field(name="신규 참가", value="모집 재개 중" if p.accepting else "마감")
     if p.teams:
         if p.team_confirmed:
-            # 1 field의 Discord 제한은 1024자.
             result.add_field(name="확정된 팀", value=team_text(p, 950), inline=False)
         else:
             result.add_field(

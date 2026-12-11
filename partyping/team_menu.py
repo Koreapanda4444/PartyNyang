@@ -158,7 +158,7 @@ async def choose_team(i, p, callback, common=False):
     options = [(str(n), name) for n, name in enumerate(p.team_names)]
     if common:
         options = [("common", "공용 통화방")] + options
-    # 최대 25팀인 경우 공용을 분리하여 select 25항목 제한 준수.
+
     if len(options) > 25:
 
         async def common_chosen(j):

@@ -1,5 +1,3 @@
-"""서버 설정, 게임, 모집 및 durable event outbox."""
-
 import sqlalchemy as sa
 from alembic import op
 

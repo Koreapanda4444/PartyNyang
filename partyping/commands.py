@@ -274,7 +274,7 @@ async def listing(i, *, mine=False, moderate=False, page=0):
             await listing(j, mine=mine, moderate=moderate, page=page + 1)
 
         view.button("다음", following)
-    # 링크와 100자 제목 10개도 2000자를 넘을 수 있어 Embed description을 사용한다.
+
     result = discord.Embed(
         title="내 모집" if mine else "현재 모집",
         description="\n\n".join(lines) or "해당하는 모집이 없습니다.",

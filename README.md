@@ -17,7 +17,7 @@
 
 ## 설치와 실행
 
-저장소를 내려받고 해당 폴더에서 실행합니다. Python 3.12와 가상 환경을 권장합니다.
+저장소를 내려받고 해당 폴더에서 실행합니다. Python 3.12와 가상 환경을 권장합니다. `.env`를 복사한 뒤 `DISCORD_TOKEN`을 입력하고 마지막 실행 명령을 실행하세요.
 
 Windows PowerShell:
 
@@ -25,7 +25,6 @@ Windows PowerShell:
 py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 Copy-Item .env.example .env
-# .env 파일에 봇 토큰을 입력한 뒤 실행
 .venv\Scripts\python app.py
 ```
 
@@ -35,7 +34,6 @@ Copy-Item .env.example .env
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 cp .env.example .env
-# .env 파일에 봇 토큰을 입력한 뒤 실행
 .venv/bin/python app.py
 ```
 
@@ -134,13 +132,3 @@ cp .env.example .env
 삭제된 원본 메시지·모집 채널을 확인하면 해당 모집의 신규 참가와 예약을 중단합니다. 메시지 편집 권한이 일시적으로 사라진 경우 변경 사항을 DB에 남기고 다음 주기에 갱신을 재시도합니다. 디스코드 요청 제한은 discord.py가 처리합니다.
 
 DB를 옮기거나 백업할 때는 봇을 정상 종료한 뒤 `data` 폴더를 복사하세요. 파일 이름을 바꾸었다면 SQLite 본체와 남아 있는 `-wal`, `-shm` 파일을 함께 보관합니다. 다른 PC에서도 같은 봇 계정과 해당 서버 접근 권한이 있어야 기존 메시지를 갱신할 수 있습니다.
-
-## 테스트
-
-```bash
-python -m pip install -e '.[dev]'
-python -m pytest -q
-python -m ruff check .
-```
-
-자동 테스트는 SQLite 마이그레이션, 동시 참가·수정, 권한·서버 격리, 팀 제약, 준비 확인, 예약 복구, 메시지 길이, 모의 Discord 전송과 버튼 동작을 검사합니다. 실제 봇 토큰과 테스트 서버는 제공되지 않아 명령어의 실제 전파, Discord 클라이언트별 채널 링크 동작, 실서버 역할 부여·음성 이동·요청 제한은 직접 확인이 필요합니다.

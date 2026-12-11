@@ -1,5 +1,3 @@
-"""작은 JSON aggregate + SQLite write transaction. Discord 네트워크 호출은 트랜잭션 밖에서 수행."""
-
 from __future__ import annotations
 
 import os

@@ -1,5 +1,3 @@
-"""재시작 후에도 custom_id로 모집을 다시 조회하는 영속 버튼."""
-
 from __future__ import annotations
 
 import asyncio

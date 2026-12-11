@@ -1,5 +1,3 @@
-"""중복 상호작용 방지."""
-
 import sqlalchemy as sa
 from alembic import op
 

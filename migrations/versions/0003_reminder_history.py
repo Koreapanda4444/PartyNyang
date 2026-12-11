@@ -1,5 +1,3 @@
-"""자동 삭제를 끈 경우에도 모든 리마인더를 추적."""
-
 import sqlalchemy as sa
 from alembic import op
 

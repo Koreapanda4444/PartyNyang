@@ -553,7 +553,6 @@ class Service:
         self.emit(c, p, "reminder")
 
     def tick(self):
-        """현재 시점에 작업 1회만 예약. downtime catch-up을 반복 전송하지 않는다."""
         now = self.clock()
         with self.db.transaction() as c:
             for data in c.execute(select(parties.c.data)).scalars().all():
@@ -580,7 +579,6 @@ class Service:
                     and p.remindable
                     and (p.next_reminder is None or p.next_reminder <= now)
                 ):
-                    # 미전송 리마인더가 남아 있으면 새 작업을 쌓지 않는다.
                     pending = c.execute(
                         select(outbox.c.id).where(
                             outbox.c.party_id == p.id,
@@ -596,7 +594,6 @@ class Service:
                     self.save(c, p)
 
     def message_state(self, party_id, **values):
-        """전송 결과만 최신 데이터에 반영하여 이전 스냅샷의 덮어쓰기를 방지한다."""
         with self.db.transaction() as c:
             p = self.get(party_id, conn=c)
             for key, value in values.items():
@@ -636,7 +633,6 @@ class Service:
 
     def restore(self):
         with self.db.transaction() as c:
-            # 전송 직후 강제 종료되면 결과가 불명확하므로 중복 전송 대신 미확정으로 기록한다.
             c.execute(update(outbox).where(outbox.c.state == "sending").values(state="uncertain"))
             for data in c.execute(select(parties.c.data)).scalars().all():
                 p = Party.load(data)

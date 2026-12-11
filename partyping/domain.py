@@ -1,5 +1,3 @@
-"""Discord와 독립적인 모집 상태. ID는 JSON 호환 문자열로 저장한다."""
-
 from __future__ import annotations
 
 import random
@@ -9,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 
 class RuleError(ValueError):
-    """사용자에게 그대로 표시할 수 있는 입력/상태 오류."""
+    pass
 
 
 def require(condition, message):
@@ -76,7 +74,7 @@ class Party:
     deputies: list[str] = field(default_factory=list)
     participants: list[str] = field(default_factory=list)
     waiting: list[str] = field(default_factory=list)
-    phase: str = "lobby"  # lobby / playing / ended / cancelled / deleted
+    phase: str = "lobby"
     accepting: bool = True
     starts_at: float | None = None
     closes_at: float | None = None
@@ -92,7 +90,7 @@ class Party:
     team_mode: str = "random"
     team_confirmed: bool = False
     team_stale: bool = False
-    voice: dict[str, str] = field(default_factory=dict)  # common or team index
+    voice: dict[str, str] = field(default_factory=dict)
     ready_active: bool = False
     ready: list[str] = field(default_factory=list)
     reminder_enabled: bool = False
@@ -207,7 +205,7 @@ def form_teams(p: Party, count: int, size: int, targets: list[str], mode: str):
     require(set(p.locks) <= set(targets), "고정된 사용자가 편성 대상에 없습니다. 고정을 해제하세요.")
     for team in p.locks.values():
         require(0 <= team < count, "고정한 팀 번호가 새 팀 구성에 없습니다.")
-    # 맞밸 관계의 연결 성분을 색칠하는 bounded backtracking. 조건을 임의로 완화하지 않는다.
+
     neighbors = {u: set() for u in targets}
     for group in groups:
         for u in group:

@@ -1,5 +1,3 @@
-"""소유자와 현재 권한을 매번 재검증하는 짧은 ephemeral 메뉴."""
-
 from __future__ import annotations
 
 import asyncio
@@ -104,7 +102,7 @@ async def user_pick(interaction, p, title, callback, minimum=1, maximum=1):
 
     async def chosen(i):
         users = [str(u.id) for u in item.values]
-        # Discord가 반환한 현재 서버의 멤버 데이터로 확인하여 모달 응답을 지연시키지 않는다.
+
         for user in users:
             member = next(u for u in item.values if str(u.id) == user)
             require(

@@ -68,7 +68,6 @@ class Presenter:
                         embed=embed(p), view=party_view(p), allowed_mentions=discord.AllowedMentions.none()
                     )
                 else:
-                    # 메시지 전송 성공 직후 ID 저장 전 중단된 경우 footer로 원본을 복구한다.
                     recovered = None
                     async for msg in channel.history(
                         limit=None, after=datetime.fromtimestamp(p.created_at - 60, UTC)
@@ -100,7 +99,7 @@ class Presenter:
                     await asyncio.to_thread(self.service.message_state, p.id, dirty=True)
             except discord.Forbidden:
                 log.warning("원본 메시지 접근 권한 없음: %s", p.id)
-                # dirty를 유지하여 권한이 복구되면 다시 갱신한다.
+
             except discord.HTTPException:
                 log.exception("모집 메시지 갱신 실패: %s", p.id)
 
@@ -196,7 +195,7 @@ class Presenter:
             text += f"\n새 시작 시간: {stamp(p.starts_at)}"
         if kind == "capacity":
             text += f"\n모집 정원: {p.capacity}명"
-        # 메시지 2000자 제한, 멘션 허용 대상도 Discord의 최대 100명 이하로 분할한다.
+
         for start in range(0, max(1, len(users)), 50):
             chunk = users[start : start + 50]
             mentions = " ".join(f"<@{u}>" for u in chunk)
@@ -225,7 +224,6 @@ class Presenter:
                 state = "failed"
                 log.exception("알림 대상에 접근할 수 없습니다: %s", row["id"])
             except Exception:
-                # 네트워크 단절은 Discord가 수신했는지 불명확하므로 무조건 재전송하지 않는다.
                 state = "uncertain"
                 log.exception("알림 전송 결과 불명확: %s", row["id"])
             await asyncio.to_thread(self.service.finish_event, row["id"], state)
@@ -235,7 +233,7 @@ class Presenter:
         for p in await asyncio.to_thread(self.service.list):
             if p.dirty:
                 await self.refresh(p.id)
-        # 삭제 모집은 일반 목록에서 제외되므로 별도로 전송 정리한다.
+
         with self.service.db.engine.connect() as c:
             deleted = [
                 Party.load(d)

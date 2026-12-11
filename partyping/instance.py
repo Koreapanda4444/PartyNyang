@@ -1,5 +1,3 @@
-"""동일 DB를 사용하는 봇 프로세스의 중복 실행을 막는다."""
-
 from pathlib import Path
 
 

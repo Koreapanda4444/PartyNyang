@@ -2,7 +2,6 @@
 .venv/
 __pycache__/
 *.py[cod]
-.pytest_cache/
 .ruff_cache/
 *.egg-info/
 build/
@@ -13,4 +12,3 @@ data/
 *.log
 *.sqlite3.lock
 *.db.lock
-.coverage
