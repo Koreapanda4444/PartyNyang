@@ -78,6 +78,8 @@ def matches_source(message, party_id):
 
 
 def matches_reminder(message, party_id):
+    if matches_source(message, party_id):
+        return False
     ids = set(custom_ids(message))
     if f"pp:{party_id}:join" in ids and f"pp:{party_id}:roster" not in ids:
         return True
