@@ -9,7 +9,9 @@ from .db import games, guilds, outbox, parties
 from .domain import (
     Actor,
     Party,
+    check_teams,
     default_settings,
+    form_teams,
     require,
     validate_party,
     validate_settings,
@@ -444,3 +446,148 @@ class Service:
                 positions = [i for u in group for i, t in enumerate(p.teams) if u in t]
                 require(len(positions) == len(set(positions)), "이 이동은 맞밸 조건과 충돌합니다.")
         p.team_confirmed = False
+
+    def _voice(self, c, p, actor, a, s, now):
+        key, channel = str(a.get("team", "common")), a.get("channel")
+        require(key == "common" or (key.isdigit() and int(key) < len(p.teams)), "팀을 먼저 편성하세요.")
+        if channel:
+            require(
+                not s["voice_channels"] or str(channel) in s["voice_channels"],
+                "서버에서 허용하지 않은 통화방입니다.",
+            )
+            if key == "common":
+                p.voice = {"common": str(channel)}
+            else:
+                p.voice.pop("common", None)
+                p.voice[key] = str(channel)
+        else:
+            p.voice.pop(key, None)
+
+    def _ready_start(self, c, p, actor, a, s, now):
+        p.ready_active, p.ready = True, []
+
+    def _ready_cancel(self, c, p, actor, a, s, now):
+        p.ready_active, p.ready = False, []
+
+    def _ready(self, c, p, actor, a, s, now):
+        require(p.ready_active and actor.id in p.participants, "준비 확인 중인 참가자만 응답할 수 있습니다.")
+        if actor.id in p.ready:
+            p.ready.remove(actor.id)
+        else:
+            p.ready.append(actor.id)
+
+    def _reminder(self, c, p, actor, a, s, now):
+        allowed = {
+            "reminder_enabled",
+            "reminder_minutes",
+            "reminder_channel",
+            "delete_previous",
+            "repeat_mentions",
+            "mention_role",
+            "events",
+        }
+        require(set(a) <= allowed, "지원하지 않는 알림 설정입니다.")
+        for key, value in a.items():
+            setattr(p, key, value)
+        p.next_reminder = now + p.reminder_minutes * 60 if p.reminder_enabled and p.remindable else None
+
+    def _instant(self, c, p, actor, a, s, now):
+        require(p.remindable, "현재 모집 알림을 보낼 수 없는 상태입니다.")
+        require(
+            p.last_instant is None or now - p.last_instant >= s["instant_cooldown"],
+            f"즉시 알림은 {s['instant_cooldown']}초마다 사용할 수 있습니다.",
+        )
+        p.last_instant = now
+        self.emit(c, p, "reminder")
+
+    def tick(self):
+        """현재 시점에 작업 1회만 예약. downtime catch-up을 반복 전송하지 않는다."""
+        now = self.clock()
+        with self.db.transaction() as c:
+            for data in c.execute(select(parties.c.data)).scalars().all():
+                p = Party.load(data)
+                if not p.active:
+                    continue
+                changed = False
+                if p.closes_at and p.closes_at <= now:
+                    p.accepting, p.closes_at, p.next_reminder = False, None, None
+                    changed = True
+                s = self.settings(p.guild_id, c)
+                if (
+                    p.phase == "lobby"
+                    and p.starts_at
+                    and now < p.starts_at
+                    and now >= p.starts_at - s["before_start_minutes"] * 60
+                    and p.soon_sent_for != p.starts_at
+                ):
+                    self.emit(c, p, "soon")
+                    p.soon_sent_for = p.starts_at
+                    changed = True
+                if (
+                    p.reminder_enabled
+                    and p.remindable
+                    and (p.next_reminder is None or p.next_reminder <= now)
+                ):
+                    # 미전송 리마인더가 남아 있으면 새 작업을 쌓지 않는다.
+                    pending = c.execute(
+                        select(outbox.c.id).where(
+                            outbox.c.party_id == p.id,
+                            outbox.c.kind == "reminder",
+                            outbox.c.state == "pending",
+                        )
+                    ).first()
+                    if pending is None:
+                        self.emit(c, p, "reminder")
+                    p.next_reminder = now + max(p.reminder_minutes, s["min_reminder_minutes"]) * 60
+                    changed = True
+                if changed:
+                    self.save(c, p)
+
+    def message_state(self, party_id, **values):
+        """전송 결과만 최신 데이터에 반영하여 이전 스냅샷의 덮어쓰기를 방지한다."""
+        with self.db.transaction() as c:
+            p = self.get(party_id, conn=c)
+            for key, value in values.items():
+                require(
+                    key in {"message_id", "reminder_message_id", "reminder_message_channel", "dirty"},
+                    "内部フィールドです。",
+                )
+                setattr(p, key, value)
+            c.execute(update(parties).where(parties.c.id == p.id).values(data=p.dump()))
+
+    def mark_clean(self, party_id, revision):
+        with self.db.transaction() as c:
+            p = self.get(party_id, conn=c)
+            if p.revision == revision:
+                p.dirty = False
+                c.execute(update(parties).where(parties.c.id == p.id).values(data=p.dump()))
+
+    def claim_event(self):
+        with self.db.transaction() as c:
+            row = (
+                c.execute(select(outbox).where(outbox.c.state == "pending").order_by(outbox.c.id).limit(1))
+                .mappings()
+                .first()
+            )
+            if row:
+                c.execute(
+                    update(outbox)
+                    .where(outbox.c.id == row["id"])
+                    .values(state="sending", attempts=row["attempts"] + 1)
+                )
+                return dict(row)
+        return None
+
+    def finish_event(self, event_id, state="done"):
+        with self.db.transaction() as c:
+            c.execute(update(outbox).where(outbox.c.id == event_id).values(state=state))
+
+    def restore(self):
+        with self.db.transaction() as c:
+            # 전송 직후 강제 종료되면 결과가 불명확하므로 중복 전송 대신 미확정으로 기록한다.
+            c.execute(update(outbox).where(outbox.c.state == "sending").values(state="uncertain"))
+            for data in c.execute(select(parties.c.data)).scalars().all():
+                p = Party.load(data)
+                if p.phase != "deleted":
+                    p.dirty = True
+                    c.execute(update(parties).where(parties.c.id == p.id).values(data=p.dump()))
