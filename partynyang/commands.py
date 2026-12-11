@@ -40,11 +40,13 @@ class Commands(commands.Cog):
         role="알림대상",
         interval="알림간격",
         voice="통화방",
+        participate="모집장참가",
     )
     @app_commands.describe(
         starts="한국 시간: 내일 오후 9시, 23:30, 30분 뒤, YYYY-MM-DD HH:MM",
         closes="한국 시간: 내일 오후 9시, 23:30, 30분 뒤, YYYY-MM-DD HH:MM",
         interval="분 단위, 최소 5분. 생략하면 서버 기본값",
+        participate="모집장이 게임에 자동 참가합니다. 운영만 할 경우 해제하세요.",
     )
     @app_commands.autocomplete(game=games_autocomplete)
     async def recruit(
@@ -59,6 +61,7 @@ class Commands(commands.Cog):
         role: discord.Role | None = None,
         interval: app_commands.Range[int, 5, 10080] | None = None,
         voice: discord.VoiceChannel | None = None,
+        participate: bool = True,
     ):
         await i.response.defer(ephemeral=True, thinking=True)
         a = actor(i)

@@ -179,6 +179,7 @@ class Service:
         request_id=None,
         immediate_start=False,
         immediate_close=False,
+        host_join=True,
         **options,
     ):
         now = self.clock()
@@ -248,13 +249,17 @@ class Service:
                 p.accepting = False
             require(p.capacity <= s["max_capacity"], "서버 최대 모집 인원을 초과했습니다.")
             require(p.reminder_minutes >= s["min_reminder_minutes"], "서버 최소 알림 간격을 확인하세요.")
+            if host_join:
+                p.participants.append(actor.id)
             validate_party(p, s)
             require(not p.closes_at or p.closes_at >= now, "마감 시간은 미래여야 합니다.")
             require(not p.starts_at or p.starts_at >= now, "시작 시간은 미래여야 합니다.")
-            if p.reminder_enabled:
+            if p.reminder_enabled and p.remindable:
                 p.next_reminder = now + p.reminder_minutes * 60
             c.execute(insert(parties).values(id=p.id, guild_id=p.guild_id, data=p.dump()))
             self.emit(c, p, "created")
+            if len(p.participants) == p.capacity:
+                self.emit(c, p, "full")
             if request_id:
                 c.execute(insert(receipts).values(id=str(request_id), party_id=p.id, created=now))
         return p
