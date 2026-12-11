@@ -67,6 +67,9 @@ async def reminder_menu(i, p):
                 await reply(k, "알림 채널을 변경했습니다.")
 
             await channel_pick(j, latest, "알림 채널 (비우면 원본 모집 채널)", chosen, voice=False, minimum=0)
+        elif action == "auto_role":
+            await perform(j, p.id, "reminder", mention_role_source="auto")
+            await reply(j, "게임에 등록된 기본 알림 역할을 사용합니다.")
         elif action == "role":
             rv = Menu(j, p.id)
             item = discord.ui.RoleSelect(
@@ -99,6 +102,7 @@ async def reminder_menu(i, p):
             ("interval", "알림 간격"),
             ("channel", "알림 채널"),
             ("role", "알림 대상 역할"),
+            ("auto_role", "게임 기본 알림 역할 사용"),
             ("delete", "이전 리마인더 자동 삭제 전환"),
             ("mention", "반복 역할 멘션 전환"),
             ("events", "이벤트별 알림"),

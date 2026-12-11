@@ -88,11 +88,13 @@ class Service:
     def emit(self, c, p, kind, payload=None):
         if kind != "promoted":
             pending = c.execute(
-                select(outbox.c.id).where(
+                select(outbox.c.id, outbox.c.payload).where(
                     outbox.c.party_id == p.id, outbox.c.kind == kind, outbox.c.state == "pending"
                 )
             ).first()
             if pending:
+                if kind == "reminder" and payload and payload.get("manual"):
+                    c.execute(update(outbox).where(outbox.c.id == pending.id).values(payload=payload))
                 return
         c.execute(
             insert(outbox).values(
@@ -135,6 +137,37 @@ class Service:
             c.execute(delete(games).where(games.c.guild_id == actor.guild_id, games.c.name == name))
             c.execute(insert(games).values(guild_id=actor.guild_id, name=target, role_id=role_id))
 
+    def game_role(self, p, conn=None):
+        if conn is None:
+            with self.db.engine.connect() as c:
+                return self.game_role(p, c)
+        return conn.execute(
+            select(games.c.role_id).where(games.c.guild_id == p.guild_id, games.c.name == p.game)
+        ).scalar_one_or_none()
+
+    def effective_role(self, p):
+        return self.game_role(p) if p.mention_role_source == "auto" else p.mention_role
+
+    def assign_mention(self, c, p, actor, role=None, *, automatic=False):
+        registered = self.game_role(p, c)
+        role = registered if automatic else (str(role) if role is not None else None)
+        require(
+            role is None or (role.isdecimal() and role != p.guild_id),
+            "서버 전체 역할은 알림 대상으로 지정할 수 없습니다.",
+        )
+        require(
+            automatic
+            or role is None
+            or role == registered
+            or actor.admin
+            or actor.mention_everyone
+            or role in actor.mention_roles,
+            "직접 멘션할 권한이 있는 역할이나 등록된 게임 알림 역할을 선택하세요.",
+        )
+        p.mention_role = role
+        p.mention_role_source = "auto" if automatic else "custom"
+        p.mention_role_set_by = actor.id if not automatic and role else None
+
     def create(self, actor: Actor, channel_id, game, title, capacity, *, request_id=None, **options):
         now = self.clock()
         with self.db.transaction() as c:
@@ -173,6 +206,7 @@ class Service:
                 delete_previous=s["delete_previous"],
                 repeat_mentions=s["repeat_mentions"],
             )
+            self.assign_mention(c, p, actor, automatic=True)
             if s["default_voice"]:
                 p.voice = {"common": s["default_voice"]}
             if s["auto_close_minutes"]:
@@ -191,7 +225,10 @@ class Service:
                     },
                     "잘못된 생성 옵션입니다.",
                 )
-                setattr(p, key, value)
+                if key == "mention_role":
+                    self.assign_mention(c, p, actor, value)
+                else:
+                    setattr(p, key, value)
             require(p.capacity <= s["max_capacity"], "서버 최대 모집 인원을 초과했습니다.")
             require(p.reminder_minutes >= s["min_reminder_minutes"], "서버 최소 알림 간격을 확인하세요.")
             validate_party(p, s)
@@ -285,6 +322,9 @@ class Service:
         require(set(a) <= allowed, "수정할 수 없는 필드입니다.")
         if "game" in a and a["game"] != p.game:
             self._team_reset(c, p, actor, {}, s, now)
+            if p.mention_role_source != "custom":
+                p.game = a["game"].strip()
+                self.assign_mention(c, p, actor, automatic=True)
         if "starts_at" in a and a["starts_at"] != p.starts_at:
             p.soon_sent_for = None
             c.execute(
@@ -536,11 +576,18 @@ class Service:
             "delete_previous",
             "repeat_mentions",
             "mention_role",
+            "mention_role_source",
             "events",
         }
         require(set(a) <= allowed, "지원하지 않는 알림 설정입니다.")
+        if "mention_role_source" in a:
+            require(a["mention_role_source"] == "auto", "게임 기본 알림 역할을 선택하세요.")
+            self.assign_mention(c, p, actor, automatic=True)
+        elif "mention_role" in a:
+            self.assign_mention(c, p, actor, a["mention_role"])
         for key, value in a.items():
-            setattr(p, key, value)
+            if key not in {"mention_role", "mention_role_source"}:
+                setattr(p, key, value)
         p.next_reminder = now + p.reminder_minutes * 60 if p.reminder_enabled and p.remindable else None
 
     def _instant(self, c, p, actor, a, s, now):
@@ -550,7 +597,7 @@ class Service:
             f"즉시 알림은 {s['instant_cooldown']}초마다 사용할 수 있습니다.",
         )
         p.last_instant = now
-        self.emit(c, p, "reminder")
+        self.emit(c, p, "reminder", {"manual": True})
 
     def tick(self):
         now = self.clock()
@@ -564,6 +611,11 @@ class Service:
                     p.accepting, p.closes_at, p.next_reminder = False, None, None
                     changed = True
                 s = self.settings(p.guild_id, c)
+                if p.reminder_minutes < s["min_reminder_minutes"]:
+                    p.reminder_minutes = s["min_reminder_minutes"]
+                    if p.reminder_enabled and p.remindable:
+                        p.next_reminder = now + p.reminder_minutes * 60
+                    changed = True
                 if (
                     p.phase == "lobby"
                     and p.starts_at
@@ -678,8 +730,7 @@ class Service:
     def role_deleted(self, guild_id, role_id):
         with self.db.transaction() as c:
             s = self.settings(guild_id, c)
-            for key in ["creator_roles", "manager_roles"]:
-                s[key] = [r for r in s[key] if r != role_id]
+            s["manager_roles"] = [r for r in s["manager_roles"] if r != role_id]
             c.execute(delete(guilds).where(guilds.c.id == guild_id))
             c.execute(insert(guilds).values(id=guild_id, settings=s))
             c.execute(

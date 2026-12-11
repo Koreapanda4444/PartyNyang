@@ -138,13 +138,35 @@ class Presenter:
             )
         return not remaining
 
+    async def mention_role(self, p, channel):
+        role_id = await asyncio.to_thread(self.service.effective_role, p)
+        role = channel.guild.get_role(int(role_id)) if role_id else None
+        if role is None or role.is_default():
+            return None
+        bot_permissions = channel.permissions_for(channel.guild.me)
+        if not role.mentionable and not bot_permissions.mention_everyone:
+            return None
+        registered = await asyncio.to_thread(self.service.game_role, p)
+        if role_id == registered or role.mentionable:
+            return role_id
+        if p.mention_role_source == "custom" and p.mention_role_set_by:
+            try:
+                member = await channel.guild.fetch_member(int(p.mention_role_set_by))
+            except (discord.NotFound, discord.Forbidden):
+                return None
+            if channel.permissions_for(member).mention_everyone:
+                return role_id
+        return None
+
     async def send_event(self, row):
         p = await asyncio.to_thread(self.service.get, row["party_id"])
         kind, payload = row["kind"], row["payload"]
         s = await asyncio.to_thread(self.service.settings, p.guild_id)
         if p.phase == "deleted" or (not p.active and kind != "cancelled"):
             return
-        if kind == "reminder" and not p.remindable:
+        if kind == "reminder" and (
+            not p.remindable or (not p.reminder_enabled and not payload.get("manual"))
+        ):
             return
         if kind == "full" and len(p.participants) < p.capacity:
             return
@@ -165,7 +187,11 @@ class Presenter:
             channel = await self.channel(target, p.guild_id)
         except discord.NotFound:
             channel = await self.channel(p.channel_id, p.guild_id)
-        role = p.mention_role if kind == "created" or (kind == "reminder" and p.repeat_mentions) else None
+        role = (
+            await self.mention_role(p, channel)
+            if kind == "created" or (kind == "reminder" and p.repeat_mentions)
+            else None
+        )
         if kind == "reminder":
             if p.delete_previous:
                 await self.delete_reminder(p)

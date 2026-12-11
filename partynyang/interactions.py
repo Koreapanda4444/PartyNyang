@@ -20,6 +20,8 @@ def actor(interaction):
         str(interaction.guild_id),
         interaction.user.guild_permissions.administrator,
         tuple(str(r.id) for r in interaction.user.roles),
+        interaction.user.guild_permissions.mention_everyone,
+        tuple(str(r.id) for r in interaction.guild.roles if r.mentionable and not r.is_default()),
     )
 
 

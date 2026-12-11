@@ -92,11 +92,8 @@ class Commands(commands.Cog):
                 "통화방 연결·접근 권한을 확인하세요.",
             )
             options["voice"] = {"common": str(voice.id)}
-        games = await asyncio.to_thread(self.bot.service.game_list, a.guild_id)
-        registered = next((row for row in games if row["name"] == game), None)
         if role:
-            require(not role.is_default(), "@everyone은 알림 대상으로 지정할 수 없습니다.")
-        options["mention_role"] = str(role.id) if role else registered["role_id"] if registered else None
+            options["mention_role"] = str(role.id)
         p = await asyncio.to_thread(
             self.bot.service.create, a, channel_id, game, title, capacity, request_id=str(i.id), **options
         )

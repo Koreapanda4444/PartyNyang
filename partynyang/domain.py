@@ -33,6 +33,8 @@ class Actor:
     guild_id: str
     admin: bool = False
     roles: tuple[str, ...] = ()
+    mention_everyone: bool = False
+    mention_roles: tuple[str, ...] = ()
 
 
 EVENTS = ["created", "full", "capacity", "schedule", "promoted", "soon", "teams", "ready", "cancelled"]
@@ -102,6 +104,8 @@ class Party:
     delete_previous: bool = True
     repeat_mentions: bool = False
     mention_role: str | None = None
+    mention_role_source: str = "auto"
+    mention_role_set_by: str | None = None
     last_instant: float | None = None
     soon_sent_for: float | None = None
     events: dict[str, bool] = field(default_factory=dict)
@@ -110,6 +114,8 @@ class Party:
 
     @classmethod
     def load(cls, data):
+        data = dict(data)
+        data.setdefault("mention_role_source", "legacy" if data.get("mention_role") else "auto")
         party = cls(**data)
         party.reconcile()
         return party
