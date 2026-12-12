@@ -4,7 +4,7 @@ import asyncio
 
 import discord
 
-from .domain import RuleError, VoiceConflict, check_teams, has_confirmed_teams, require
+from .domain import RuleError, VoiceConflict, has_confirmed_teams, require
 from .interactions import actor, perform, reply
 from .menus import current, management_tabs
 from .panels import acknowledge, screen
@@ -125,16 +125,17 @@ async def voice_menu(i, p, result=None):
         elif action == "clear":
             await perform(j, p.id, "voice_clear")
             await reply(j, "통화방 지정을 해제했습니다.")
-        elif action == "move":
+        elif action in {"teams", "common"}:
             await acknowledge(j)
-            result = await move_members(j, latest)
+            result = await move_members(j, latest, target=action)
             await voice_menu(j, await current(j, p.id), result)
 
     view.select(
         [
             ("set", "공용·팀별 통화방 지정"),
             ("clear", "모든 통화방 지정 해제"),
-            ("move", "접속 중인 참가자 일괄 이동"),
+            ("teams", "팀별 통화방으로 이동"),
+            ("common", "공용 통화방으로 집결"),
         ],
         selected,
     )
@@ -149,33 +150,72 @@ async def voice_menu(i, p, result=None):
     )
 
 
-async def move_members(i, p):
+async def move_members(i, p, *, target):
     service = i.client.service
-    latest = await current(i, p.id)
-    s = await asyncio.to_thread(service.settings, latest.guild_id)
-    service.authorize(latest, actor(i), "voice", s)
-    require(latest.active and latest.voice, "이동할 통화방을 먼저 지정하세요.")
-    if "common" not in latest.voice:
-        require(latest.team_confirmed, "팀별 이동 전에 편성을 확정하세요.")
-        check_teams(latest)
-    moved, skipped, failed = [], [], []
-    for user in latest.participants:
+    async with i.client.presenter.locks[p.id]:
+        latest = await current(i, p.id)
+        settings = await asyncio.to_thread(service.settings, latest.guild_id)
+        service.authorize(latest, actor(i), "voice", settings)
+        require(latest.active, "종료된 모집에서는 이동할 수 없습니다.")
+
+        async def validate(user, key):
+            fresh = await current(i, p.id)
+            settings = await asyncio.to_thread(service.settings, fresh.guild_id)
+            service.authorize(fresh, actor(i), "voice", settings)
+            require(fresh.active and user in fresh.participants, "모집 상태 또는 참가자가 변경되었습니다.")
+            require(
+                fresh.voice.get(key) == latest.voice.get(key),
+                "대상 통화방이 변경되었습니다. 다시 실행하세요.",
+            )
+            if target == "teams":
+                require(has_confirmed_teams(fresh), "팀 편성이 변경되었습니다. 다시 확정하세요.")
+                require(user in fresh.teams[int(key)], "참가자의 팀이 변경되었습니다. 다시 실행하세요.")
+
+        return await transfer_members(i, latest, target=target, validate=validate)
+
+
+async def transfer_members(i, p, *, target, validate=None):
+    require(target in {"teams", "common"}, "팀별 이동 또는 공용 집결을 선택하세요.")
+    require(p.active, "종료된 모집에서는 이동할 수 없습니다.")
+    if target == "teams":
+        require(has_confirmed_teams(p), "팀별 이동 전에 유효한 팀 편성을 확정하세요.")
+        assigned = {u: str(n) for n, team in enumerate(p.teams) for u in team}
+    else:
+        require("common" in p.voice, "공용 대기실을 먼저 지정하세요.")
+        assigned = {u: "common" for u in p.participants}
+    channels = {}
+    moved = already = offline = 0
+    failed = []
+    for user in dict.fromkeys(p.participants):
         try:
             member = i.guild.get_member(int(user)) or await i.guild.fetch_member(int(user))
             if not member.voice or not member.voice.channel:
-                skipped.append(user)
+                offline += 1
                 continue
-            key = (
-                "common"
-                if "common" in latest.voice
-                else next((str(n) for n, team in enumerate(latest.teams) if user in team), None)
-            )
-            require(key in latest.voice, "팀별 통화방이 지정되지 않았습니다.")
-            channel = await get_voice(i, latest.voice[key])
-            source_perms = member.voice.channel.permissions_for(i.guild.me)
+            key = assigned.get(user)
+            require(key in p.voice, "참가자의 팀 통화방이 지정되지 않았습니다.")
+            if key not in channels:
+                try:
+                    channels[key] = await get_voice(i, p.voice[key])
+                except (discord.HTTPException, RuleError) as error:
+                    channels[key] = error
+            channel = channels[key]
+            if isinstance(channel, Exception):
+                raise channel
+            if validate:
+                await validate(user, key)
+            source = member.voice.channel if member.voice else None
+            if source is None:
+                offline += 1
+                continue
+            if source.id == channel.id:
+                already += 1
+                continue
+            source_perms = source.permissions_for(i.guild.me)
             target_perms = channel.permissions_for(i.guild.me)
             require(
-                source_perms.move_members
+                source_perms.view_channel
+                and source_perms.move_members
                 and target_perms.move_members
                 and target_perms.view_channel
                 and target_perms.connect,
@@ -186,15 +226,14 @@ async def move_members(i, p):
                 member_perms.view_channel and member_perms.connect,
                 "참가자가 대상 통화방에 접근할 수 없습니다.",
             )
-            if member.voice.channel.id == channel.id:
-                skipped.append(user)
-                continue
-            await member.move_to(channel, reason=f"파티냥 모집 {p.id}")
-            moved.append(user)
-        except (discord.HTTPException, ValueError) as exc:
-            failed.append(f"<@{user}>: {str(exc)[:100]}")
-    return f"이동 {len(moved)}명 · 미접속/이미 대상 채널 {len(skipped)}명 · 실패 {len(failed)}명" + (
-        "\n" + "\n".join(failed)[:1600] if failed else ""
+            await member.move_to(
+                channel, reason=f"파티냥 {'공용 집결' if target == 'common' else '팀별 이동'} · {p.id}"
+            )
+            moved += 1
+        except (discord.HTTPException, ValueError) as error:
+            failed.append(f"<@{user}>: {str(error)[:100]}")
+    return f"이동 {moved}명 · 이미 대상 채널 {already}명 · 미접속 {offline}명 · 실패 {len(failed)}명" + (
+        "\n" + "\n".join(failed)[:1200] if failed else ""
     )
 
 

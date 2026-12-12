@@ -10,20 +10,23 @@ from .panels import acknowledge, screen
 from .ui import Menu
 
 
-async def authorize_voice(i, d):
+async def authorize_voice(i, d, *, teams=True):
     require(
         str(i.user.id) == d.owner and str(i.guild_id) == d.guild_id, "이 세션의 진행자만 조작할 수 있습니다."
     )
-    require(d.confirmed, "팀을 확정한 뒤 음성 채널을 설정하세요.")
-    check_teams(d.as_party())
+    if teams:
+        require(d.confirmed, "팀을 확정한 뒤 팀별 이동을 사용하세요.")
+        check_teams(d.as_party())
     if d.party_id:
         p = await asyncio.to_thread(i.client.service.get, d.party_id, d.guild_id)
         s = await asyncio.to_thread(i.client.service.settings, d.guild_id)
         i.client.service.authorize(p, actor(i), "voice", s)
+        require(p.active, "종료된 모집입니다.")
         require(
-            p.revision == d.party_revision and p.team_confirmed,
+            not teams or p.revision == d.party_revision and p.team_confirmed,
             "모집 편성이 변경되었습니다. 최신 명단으로 다시 편성하세요.",
         )
+        return p
 
 
 async def selected_channel(i, channel_id):
@@ -154,32 +157,31 @@ async def create_channels(i, d):
 
 
 async def move_teams(i, d):
-    await authorize_voice(i, d)
+    return await move_formation(i, d, target="teams")
+
+
+async def gather_lobby(i, d):
+    return await move_formation(i, d, target="common")
+
+
+async def move_formation(i, d, *, target):
+    from .voice import move_members, transfer_members
+
+    p = await authorize_voice(i, d, teams=target == "teams")
+    if d.party_id:
+        return await move_members(i, p, target=target)
     require(i.user.guild_permissions.move_members, "진행자의 멤버 이동 권한이 필요합니다.")
-    require(set(d.voice) >= {str(n) for n in range(d.count)}, "모든 팀의 음성 채널을 먼저 지정하세요.")
-    require(len(set(d.voice.values())) == d.count, "각 팀에는 서로 다른 음성 채널을 지정하세요.")
-    channels = {key: await selected_channel(i, value) for key, value in d.voice.items()}
-    moved = skipped = failed = 0
-    for n, team in enumerate(d.teams):
-        target = channels[str(n)]
-        for user in team:
-            try:
-                member = i.guild.get_member(int(user)) or await i.guild.fetch_member(int(user))
-                if not member.voice or not member.voice.channel or member.voice.channel.id == target.id:
-                    skipped += 1
-                    continue
-                src = member.voice.channel.permissions_for(i.guild.me)
-                dest = target.permissions_for(i.guild.me)
-                participant = target.permissions_for(member)
-                require(
-                    src.move_members and dest.move_members and dest.view_channel and dest.connect,
-                    "봇의 이동·접근 권한이 부족합니다.",
-                )
-                require(
-                    participant.view_channel and participant.connect, "참가자의 채널 접근 권한이 부족합니다."
-                )
-                await member.move_to(target, reason=f"파티냥 확정 팀 이동 · 진행자 {d.owner}")
-                moved += 1
-            except (discord.HTTPException, ValueError):
-                failed += 1
-    return f"이동 {moved}명 · 미접속/이미 대상 채널 {skipped}명 · 권한 부족/실패 {failed}명"
+    async with i.client.presenter.locks[f"formation:{d.guild_id}:{d.owner}"]:
+        await authorize_voice(i, d, teams=target == "teams")
+        revision = d.revision
+        voice = dict(d.voice)
+
+        async def validate(user, key):
+            await authorize_voice(i, d, teams=target == "teams")
+            require(
+                user in d.participants and d.revision == revision and d.voice == voice,
+                "참가자·팀 또는 통화방 설정이 변경되었습니다. 다시 실행하세요.",
+            )
+            require(i.user.guild_permissions.move_members, "진행자의 멤버 이동 권한이 변경되었습니다.")
+
+        return await transfer_members(i, d.as_party(), target=target, validate=validate)

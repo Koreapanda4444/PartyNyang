@@ -80,7 +80,8 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
                 )
         result = await move_teams(self.i, self.d)
         self.assertIn("이동 2명", result)
-        self.assertIn("채널 2명", result)
+        self.assertIn("이미 대상 채널 1명", result)
+        self.assertIn("미접속 1명", result)
         for n, team in enumerate(self.d.teams):
             for user in team:
                 mock = self.i.guild.get_member(int(user)).move_to
