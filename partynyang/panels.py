@@ -160,6 +160,7 @@ class Panel:
         self.sequence = 0
         self.touched = time.monotonic()
         self.lock = asyncio.Lock()
+        self.action_lock = asyncio.Lock()
 
     def enter(self, frame, *, remember=True):
         if self.current and frame.key() != self.current.key() and remember:
@@ -316,6 +317,10 @@ async def handle_panel_interaction(interaction):
     parts = identifier.split(":")
     registry = store(interaction.client)
     current = registry.sessions.get(parts[2]) if len(parts) > 2 else None
+    if current and time.monotonic() - current.touched >= 600:
+        current.closed = True
+        if current.view:
+            current.view.stop()
     stale = current is None or current.closed
     if current and identifier.startswith("pn:panel:"):
         stale = stale or current.view is None or str(current.view.generation) != parts[3]

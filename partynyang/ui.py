@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import discord
 
@@ -33,6 +34,15 @@ class Menu(Card):
             if hasattr(child, "custom_id") and not (isinstance(child, discord.ui.Button) and child.url):
                 child.custom_id = f"pn:panel:{self.panel.id}:{self.generation}:{self.counter}"
                 self.counter += 1
+                original = child.callback
+
+                async def guarded(i, callback=original):
+                    async with self.panel.action_lock:
+                        if not await self.interaction_check(i):
+                            return
+                        await callback(i)
+
+                child.callback = guarded
         return item
 
     def add_item(self, item):
@@ -108,7 +118,9 @@ class Menu(Card):
                 "이 패널을 연 서버와 사용자만 조작할 수 있습니다.",
             )
             require(
-                not self.panel.closed and (self.panel.view is None or self.panel.view is self),
+                not self.panel.closed
+                and time.monotonic() - self.panel.touched < 600
+                and (self.panel.view is None or self.panel.view is self),
                 "화면이 변경되거나 만료되었습니다. 패널을 다시 열어 주세요.",
             )
             extras(interaction)["panel"] = self.panel
@@ -164,6 +176,7 @@ class Form(discord.ui.Modal):
         )
         self.owner, self.submit = interaction.user.id, callback
         self.panel = session(interaction)
+        self.generation = self.panel.sequence if self.panel else None
         self.return_frame = self.panel.current if self.panel else None
         if (
             self.panel
@@ -185,10 +198,21 @@ class Form(discord.ui.Modal):
             self.add_item(field)
 
     async def on_submit(self, interaction):
+        if self.panel:
+            async with self.panel.action_lock:
+                require(
+                    self.generation == self.panel.sequence and time.monotonic() - self.panel.touched < 600,
+                    "입력 창이 만료되거나 화면이 변경되었습니다. 최신 화면에서 다시 여세요.",
+                )
+                return await self.submit_values(interaction)
+        await self.submit_values(interaction)
+
+    async def submit_values(self, interaction):
         if extras(interaction).get("panel_expired_handled"):
             return
         require(interaction.user.id == self.owner, "이 입력 창을 연 사용자만 제출할 수 있습니다.")
         if self.panel:
+            require(str(interaction.guild_id) == self.panel.guild_id, "이 패널을 연 서버에서 제출하세요.")
             require(not self.panel.closed, "이 패널은 만료되었습니다. 다시 열어 주세요.")
             extras(interaction)["panel"] = self.panel
             self.panel.current = self.return_frame
