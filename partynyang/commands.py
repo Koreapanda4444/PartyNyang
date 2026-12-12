@@ -153,6 +153,15 @@ class Commands(commands.Cog):
 
         await public_list(i)
 
+    @app_commands.command(
+        name="팀편성", description="음성 채널·사용자 선택으로 랜덤 또는 맞밸 팀을 편성합니다."
+    )
+    @app_commands.guild_only()
+    async def teams(self, i: discord.Interaction):
+        from .formation_menu import open_formation
+
+        await open_formation(i)
+
     @app_commands.command(name="내모집", description="내 모집과 참가·대기 현황을 확인합니다.")
     @app_commands.guild_only()
     async def mine(self, i: discord.Interaction):
