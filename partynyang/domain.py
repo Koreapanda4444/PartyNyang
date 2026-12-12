@@ -135,6 +135,7 @@ class Party:
     groups: list[list[str]] = field(default_factory=list)
     locks: dict[str, int] = field(default_factory=dict)
     team_mode: str = "random"
+    team_uneven: bool = False
     team_confirmed: bool = False
     team_stale: bool = False
     reroll_repeated: bool = False
@@ -259,25 +260,35 @@ def validate_party(p: Party, settings):
     require(len(p.participants) <= p.capacity, "정원을 초과했습니다.")
 
 
-def form_teams(
-    p: Party, count: int, size: int, targets: list[str], mode: str, *, _budget=None, _deadline=None
-):
+def team_capacities(count, size, total, *, uneven=False):
     require(2 <= count <= 25 and 1 <= size <= 250, "팀 개수는 2~25, 팀당 인원은 1~250명입니다.")
+    require(total >= count, f"최소 {count}명이 필요합니다. 참가자를 추가하거나 팀 개수를 줄이세요.")
+    require(total <= count * size, "팀 정원을 초과했습니다. 인원을 늘리거나 참가자를 제외하세요.")
+    require(uneven or total == count * size, "인원이 부족합니다. 자동 인원 또는 불균등 편성을 선택하세요.")
+    base, extra = divmod(total, count)
+    return [base + (i < extra) for i in range(count)]
+
+
+def validate_pairs(pairs, targets):
+    seen = set()
+    for pair in pairs:
+        require(len(pair) == 2 and len(set(pair)) == 2, "서로 다른 두 사람을 맞밸로 지정하세요.")
+        require(set(pair) <= set(targets), "맞밸 상대는 편성 참가자여야 합니다.")
+        require(not seen.intersection(pair), "이미 맞밸로 지정된 참가자입니다. 기존 쌍을 수정하세요.")
+        seen.update(pair)
+
+
+def form_teams(p: Party, count: int, size: int, targets: list[str], mode: str, *, uneven=False):
+    capacities = team_capacities(count, size, len(targets), uneven=uneven)
     require(
         len(set(targets)) == len(targets) and set(targets) <= set(p.participants),
         "편성 대상은 현재 참가자여야 합니다.",
     )
-    require(
-        len(targets) == count * size,
-        f"편성 대상 {len(targets)}명과 팀 정원 {count * size}명이 일치해야 합니다.",
-    )
     require(mode in {"random", "balance"}, "지원하지 않는 편성 방식입니다.")
     groups = p.groups if mode == "balance" else []
-    for g in groups:
-        require(
-            len(g) <= count and len(g) >= 2 and set(g) <= set(targets),
-            "맞밸 그룹의 인원 또는 편성 대상을 확인하세요.",
-        )
+    if mode == "balance":
+        require(count == 2, "맞밸 편성은 2팀에서 사용할 수 있습니다. 다중 팀은 랜덤 편성을 선택하세요.")
+        validate_pairs(groups, targets)
     require(set(p.locks) <= set(targets), "고정된 사용자가 편성 대상에 없습니다. 고정을 해제하세요.")
     for team in p.locks.values():
         require(0 <= team < count, "고정한 팀 번호가 새 팀 구성에 없습니다.")
@@ -293,55 +304,53 @@ def form_teams(
         require(not any(assigned.get(v) == t for v in neighbors[u]), "맞밸 관계와 팀 고정이 충돌합니다.")
         teams[t].append(u)
         assigned[u] = t
-    constrained = [u for u in targets if u not in assigned and neighbors[u]]
-    random.shuffle(constrained)
-    constrained.sort(key=lambda u: len(neighbors[u]), reverse=True)
-    budget = _budget if _budget is not None else [100000]
-
-    def place(index):
-        budget[0] -= 1
-        if budget[0] < 0 or (_deadline is not None and time.monotonic() >= _deadline):
-            raise RuleError(
-                "조건 탐색 한도를 초과했습니다. 그룹 또는 고정 조건을 단순화하고 다시 시도하세요."
-            )
-        if index == len(constrained):
-            return True
-        u = constrained[index]
-        choices = list(range(count))
-        random.shuffle(choices)
-        for t in choices:
-            if len(teams[t]) < size and all(assigned.get(v) != t for v in neighbors[u]):
-                teams[t].append(u)
-                assigned[u] = t
-                if place(index + 1):
-                    return True
-                teams[t].pop()
-                del assigned[u]
-        return False
-
-    require(place(0), "팀 크기·맞밸·고정 조건을 동시에 만족하는 편성이 없습니다.")
+    for t, team in enumerate(teams):
+        require(len(team) <= capacities[t], "고정된 팀원이 팀별 정원을 초과합니다. 고정을 해제하세요.")
+    pending = list(groups)
+    random.shuffle(pending)
+    # Locked pairs go first so a free pair cannot consume a required slot.
+    pending.sort(key=lambda pair: sum(u not in assigned for u in pair))
+    for left, right in pending:
+        if left in assigned and right in assigned:
+            continue
+        if left in assigned:
+            a, b, t = left, right, assigned[left]
+        elif right in assigned:
+            a, b, t = right, left, assigned[right]
+        else:
+            a, b, t = left, right, random.randrange(2)
+        for user, dest in ((a, t), (b, 1 - t)):
+            if user in assigned:
+                continue
+            require(len(teams[dest]) < capacities[dest], "맞밸과 팀 고정 조건이 정원과 충돌합니다.")
+            teams[dest].append(user)
+            assigned[user] = dest
     remaining = [u for u in targets if u not in assigned]
     random.shuffle(remaining)
-    for team in teams:
-        while len(team) < size:
+    for t, team in enumerate(teams):
+        while len(team) < capacities[t]:
             team.append(remaining.pop())
     return teams
 
 
 def check_teams(p: Party):
     require(bool(p.teams), "먼저 팀을 편성하세요.")
+    require(p.team_mode in {"random", "balance"}, "지원하지 않는 편성 방식입니다.")
     require(2 <= len(p.teams) <= 25 and p.team_size >= 1, "팀 개수와 팀당 인원을 확인하세요.")
     flat = [u for t in p.teams for u in t]
     require(
         not p.team_stale and set(flat) == set(p.targets) and set(flat) <= set(p.participants),
         "참가자가 변경되었습니다. 대상을 확인하여 재편성하세요.",
     )
+    capacities = team_capacities(len(p.teams), p.team_size, len(p.targets), uneven=p.team_uneven)
     require(
-        len(set(flat)) == len(flat) and all(len(t) == p.team_size for t in p.teams), "팀별 인원을 확인하세요."
+        len(set(flat)) == len(flat) and [len(t) for t in p.teams] == capacities, "팀별 인원을 확인하세요."
     )
     for u, t in p.locks.items():
         require(0 <= t < len(p.teams) and u in p.teams[t], "팀 고정 조건에 맞지 않습니다.")
     if p.team_mode == "balance":
+        require(len(p.teams) == 2, "맞밸 편성은 2팀에서 사용할 수 있습니다.")
+        validate_pairs(p.groups, p.targets)
         for group in p.groups:
             positions = [i for u in group for i, team in enumerate(p.teams) if u in team]
             require(
@@ -366,14 +375,13 @@ def team_signature(teams, *, labelled=False):
     )
 
 
-def reroll_teams(p, count, size, targets, mode):
+def reroll_teams(p, count, size, targets, mode, *, uneven=False):
     deadline = time.monotonic() + 0.5
-    budget = [100000]
     original = team_signature(p.teams, labelled=bool(p.locks))
     candidate = None
     for _ in range(24):
         try:
-            teams = form_teams(p, count, size, targets, mode, _budget=budget, _deadline=deadline)
+            teams = form_teams(p, count, size, targets, mode, uneven=uneven)
         except RuleError:
             if candidate is None:
                 raise

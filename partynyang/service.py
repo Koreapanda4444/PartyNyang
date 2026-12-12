@@ -14,6 +14,7 @@ from .domain import (
     default_settings,
     require,
     reroll_teams,
+    validate_pairs,
     validate_party,
     validate_settings,
 )
@@ -498,19 +499,34 @@ class Service:
         size = int(a.get("size", p.team_size or max(1, len(p.participants) // count)))
         mode = a.get("mode", p.team_mode)
         targets = a.get("targets", p.participants)
-        teams, p.reroll_repeated = reroll_teams(p, count, size, targets, mode)
+        uneven = a.get("uneven", p.team_uneven)
+        teams, p.reroll_repeated = reroll_teams(p, count, size, targets, mode, uneven=uneven)
         p.teams, p.targets, p.team_size, p.team_mode = teams, list(targets), size, mode
+        p.team_uneven = uneven
         p.team_names = (p.team_names + [f"{i + 1}팀" for i in range(len(p.team_names), count)])[:count]
         p.team_confirmed, p.team_stale = False, False
         p.voice = {k: v for k, v in p.voice.items() if k == "common" or int(k) < count}
 
+    def _team_apply(self, c, p, actor, a, s, now):
+        """Save a private preview atomically, without changing recruitment membership."""
+        p.targets = list(a["targets"])
+        p.groups = [list(pair) for pair in a["pairs"]]
+        validate_pairs(p.groups, p.targets)
+        p.teams = [list(team) for team in a["teams"]]
+        p.team_size, p.team_mode = a["size"], a["mode"]
+        p.team_uneven = bool(a["uneven"])
+        p.locks = dict(a["locks"])
+        p.team_names = list(a["names"])
+        require(len(p.team_names) == len(p.teams), "팀 이름 개수를 확인하세요.")
+        require(len(p.targets) == len(set(p.targets)), "편성 참가자가 중복되었습니다.")
+        p.team_stale = False
+        check_teams(p)
+        p.team_confirmed = True
+        p.voice = {k: v for k, v in p.voice.items() if k == "common" or int(k) < len(p.teams)}
+
     def _group_add(self, c, p, actor, a, s, now):
         users = list(map(str, a["users"]))
-        require(
-            len(set(users)) == len(users) and 2 <= len(users) <= 25 and set(users) <= set(p.participants),
-            "맞밸 그룹은 현재 참가자 2~25명으로 지정하세요.",
-        )
-        require(not any(set(users) == set(g) for g in p.groups), "이미 등록한 맞밸 그룹입니다.")
+        validate_pairs(p.groups + [users], p.participants)
         p.groups.append(users)
         p.team_mode = "balance"
         p.team_confirmed = False
@@ -525,14 +541,7 @@ class Service:
         index = int(a["index"])
         users = list(map(str, a["users"]))
         require(0 <= index < len(p.groups), "맞밸 그룹이 변경되었습니다. 새로고침하세요.")
-        require(
-            2 <= len(users) <= 25 and len(set(users)) == len(users) and set(users) <= set(p.participants),
-            "현재 참가자 2~25명을 중복 없이 선택하세요.",
-        )
-        require(
-            not any(i != index and set(g) == set(users) for i, g in enumerate(p.groups)),
-            "동일한 맞밸 그룹이 이미 있습니다.",
-        )
+        validate_pairs([g for i, g in enumerate(p.groups) if i != index] + [users], p.participants)
         p.groups[index] = users
         p.team_confirmed = False
 
