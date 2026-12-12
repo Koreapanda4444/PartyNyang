@@ -52,7 +52,7 @@ class Formation:
             team_names=p.team_names.copy(),
             party_id=p.id,
             party_revision=p.revision,
-            voice={k: v for k, v in p.voice.items() if k != "common"},
+            voice=dict(p.voice),
         )
         if pairs != p.groups or p.team_stale:
             result.teams = []
@@ -103,7 +103,7 @@ class Formation:
         require(mode != "balance" or count == 2, "맞밸 편성은 2팀에서 사용할 수 있습니다.")
         self.count, self.size, self.mode, self.uneven = count, size, mode, uneven
         self.locks = {u: t for u, t in self.locks.items() if t < count}
-        self.voice = {k: v for k, v in self.voice.items() if int(k) < count}
+        self.voice = {k: v for k, v in self.voice.items() if k == "common" or int(k) < count}
         self.changed()
 
     def as_party(self):

@@ -623,7 +623,7 @@ class Service:
                 if value != str(channel_id):
                     continue
                 own = other.id == party_id
-                if own and (team == "common" or key in {"common", str(team)}):
+                if own and key == str(team):
                     continue
                 result.append(
                     {
@@ -648,11 +648,7 @@ class Service:
             conflicts = self.voice_conflicts(p.id, p.guild_id, str(channel), team=key, conn=c)
             if conflicts and not a.get("allow_shared", False):
                 raise VoiceConflict(channel, conflicts)
-            if key == "common":
-                p.voice = {"common": str(channel)}
-            else:
-                p.voice.pop("common", None)
-                p.voice[key] = str(channel)
+            p.voice[key] = str(channel)
         else:
             p.voice.pop(key, None)
 

@@ -4,7 +4,7 @@ import asyncio
 
 import discord
 
-from .domain import VoiceConflict, check_teams, require
+from .domain import RuleError, VoiceConflict, check_teams, has_confirmed_teams, require
 from .interactions import actor, perform, reply
 from .menus import current, management_tabs
 from .panels import acknowledge, screen
@@ -16,15 +16,18 @@ async def get_voice(interaction, channel_id):
     channel = interaction.guild.get_channel(int(channel_id)) or await interaction.guild.fetch_channel(
         int(channel_id)
     )
-    require(isinstance(channel, discord.VoiceChannel), "선택한 음성 채널을 찾을 수 없습니다.")
+    require(
+        isinstance(channel, discord.VoiceChannel) and channel.guild.id == interaction.guild_id,
+        "현재 서버의 음성 채널을 찾을 수 없습니다.",
+    )
     return channel
 
 
 def preferred_voice_keys(p, a, settings, *, all_teams=False):
-    if "common" in p.voice:
-        return ["common"]
-    require(p.team_confirmed, "팀별 통화방은 편성을 확정한 뒤 사용할 수 있습니다.")
-    check_teams(p)
+    keys = ["common"] if "common" in p.voice else []
+    if not has_confirmed_teams(p):
+        require(keys, "팀별 통화방은 유효한 팀 편성을 확정한 뒤 사용할 수 있습니다.")
+        return keys
     own = next((str(n) for n, team in enumerate(p.teams) if a.id in team), None)
     manager = (
         a.id == p.leader
@@ -32,11 +35,13 @@ def preferred_voice_keys(p, a, settings, *, all_teams=False):
         or a.admin
         or bool(set(a.roles) & set(settings["manager_roles"]))
     )
-    require(own is not None or manager, "아직 팀에 배정되지 않았습니다. 모집장에게 확인해 주세요.")
-    if manager or all_teams:
-        return ([own] if own in p.voice else []) + [k for k in p.voice if k != own]
-    require(own in p.voice, "내 팀의 통화방이 아직 지정되지 않았습니다.")
-    return [own]
+    require(keys or own is not None or manager, "아직 팀에 배정되지 않았습니다. 모집장에게 확인해 주세요.")
+    if own in p.voice:
+        keys.append(own)
+    if manager or all_teams and own is not None:
+        keys += [str(n) for n in range(len(p.teams)) if str(n) in p.voice and str(n) != own]
+    require(keys, "공용 대기실 또는 내 팀의 통화방이 아직 지정되지 않았습니다.")
+    return keys
 
 
 @screen("통화방 입장")
@@ -53,7 +58,7 @@ async def voice_links(i, p, all_teams=False, page=0):
         channel_id = p.voice[key]
         try:
             channel = await get_voice(i, channel_id)
-        except (discord.NotFound, discord.Forbidden):
+        except (discord.NotFound, discord.Forbidden, RuleError):
             inaccessible += 1
             continue
         permissions = channel.permissions_for(i.user)
@@ -65,12 +70,19 @@ async def voice_links(i, p, all_teams=False, page=0):
             inaccessible += 1
             continue
         label = (
-            "공용 통화방" if key == "common" else p.team_names[int(key)] + (" (내 팀)" if key == own else "")
+            "공용 통화방 입장"
+            if key == "common"
+            else ("내 팀 통화방 입장" if key == own else p.team_names[int(key)] + " 통화방 입장")
         )
         view.add_item(
             discord.ui.Button(label=label, url=f"https://discord.com/channels/{p.guild_id}/{channel_id}")
         )
-    if "common" not in p.voice and not all_teams and len(keys) == 1 and len(p.voice) > 1:
+    if (
+        has_confirmed_teams(p)
+        and own is not None
+        and not all_teams
+        and any(str(n) in p.voice and str(n) not in keys for n in range(len(p.teams)))
+    ):
 
         async def others(j):
             await voice_links(j, await current(j, p.id), True)
@@ -88,7 +100,7 @@ async def voice_links(i, p, all_teams=False, page=0):
             await voice_links(j, await current(j, p.id), all_teams, page + 1)
 
         view.button("다음", following)
-    text = "내 팀의 통화방을 먼저 표시합니다. 채널 링크를 연 뒤 자동 연결되지 않으면 ‘음성 연결’을 누르세요."
+    text = "공용 대기실과 내 팀 통화방을 함께 표시합니다. 팀별 입장은 편성 확정 후 사용할 수 있습니다. 채널 링크를 연 뒤 필요하면 ‘음성 연결’을 누르세요."
     if inaccessible:
         text += f"\n현재 페이지에서 삭제되었거나 접근할 수 없는 통화방 {inaccessible}개가 있습니다."
     await reply(i, text, view=view)
