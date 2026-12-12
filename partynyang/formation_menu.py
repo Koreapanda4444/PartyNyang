@@ -517,6 +517,7 @@ async def confirm_formation(i, d):
             names=p.team_names,
         )
         d.party_revision = saved.revision
+        d.voice = dict(saved.voice)
     p.team_confirmed = True
     payload = dict(
         embed=result_embed(p), view=PublicResult(p), allowed_mentions=discord.AllowedMentions.none()
@@ -533,8 +534,11 @@ async def confirm_formation(i, d):
 
 
 async def result_controls(i, view, d, page):
+    from .formation_voice import formation_voice
+
     if not d.teams:
         view.button("편성하기", lambda j: generate(j, d), style=discord.ButtonStyle.success)
+        view.button("통화방 관리", lambda j: formation_voice(j, d))
         return "## 편성 준비\n참가자와 팀 설정을 확인하고 편성하세요. 맞밸이 필요하면 맞밸 탭에서 두 사람씩 지정하세요."
     p = d.as_party()
     pages = result_pages(p)
@@ -558,10 +562,7 @@ async def result_controls(i, view, d, page):
         view.button(
             "팀 확정 · 전체 공개", lambda j: confirm_formation(j, d), style=discord.ButtonStyle.success
         )
-    else:
-        from .formation_voice import formation_voice
-
-        view.button("팀별 음성 채널", lambda j: formation_voice(j, d), style=discord.ButtonStyle.primary)
+    view.button("통화방 관리", lambda j: formation_voice(j, d), style=discord.ButtonStyle.primary)
 
     async def cancel(j):
         await session(j).close(j)

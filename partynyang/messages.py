@@ -21,8 +21,24 @@ def names(users, limit=800):
     return "\n".join(lines) or "없음"
 
 
-def team_text(p, limit=1600, *, page=0):
+def voice_text(p, *, guild=None, assigned_only=False, compact=False):
+    slots = [("common", "공용 통화방 (대기실)")] + [
+        (str(n), f"{n + 1}팀" if compact else name) for n, name in enumerate(p.team_names)
+    ]
     lines = []
+    for key, label in slots:
+        channel = p.voice.get(key)
+        if assigned_only and channel is None:
+            continue
+        value = f"<#{channel}>" if channel else "미지정"
+        if channel and guild and guild.get_channel(int(channel)) is None:
+            value += " · 확인 필요"
+        lines.append(f"**{discord.utils.escape_markdown(label)}** {value}")
+    return "\n".join(lines) or "통화방 미지정"
+
+
+def team_text(p, limit=1600, *, page=0):
+    lines = [f"공용 대기실 <#{p.voice['common']}>"] if "common" in p.voice else []
     first = page * 4
     for i, team in enumerate(p.teams[first : first + 4], first):
         label = discord.utils.escape_markdown(p.team_names[i])
@@ -30,7 +46,7 @@ def team_text(p, limit=1600, *, page=0):
         if len(members) > 260:
             members = members[:230] + "… 전체 명단에서 확인"
         state = "확정" if has_confirmed_teams(p) else "미확정"
-        voice = p.voice.get("common") or p.voice.get(str(i))
+        voice = p.voice.get(str(i))
         lines.append(
             f"## {label} · {state}\n{members or '빈자리'}" + (f"\n통화방 <#{voice}>" if voice else "")
         )

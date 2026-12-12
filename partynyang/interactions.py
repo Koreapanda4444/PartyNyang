@@ -8,7 +8,7 @@ import discord
 
 from .components import Card, matches_source, safe
 from .domain import Actor, RuleError, has_confirmed_teams, require
-from .messages import jump, names, stamp
+from .messages import jump, names, stamp, voice_text
 from .panels import acknowledge, session
 
 log = logging.getLogger(__name__)
@@ -64,13 +64,18 @@ async def report_error(interaction, error):
         await reply(interaction, view=Card("안내").text(text))
 
 
-async def perform(interaction, party_id, action, **args):
+async def perform(interaction, party_id, action, *, receipt_key=None, **args):
     await acknowledge(interaction)
     bot = interaction.client
     async with bot.presenter.locks[party_id]:
         await check_source(interaction, party_id)
         p = await asyncio.to_thread(
-            bot.service.execute, party_id, actor(interaction), action, request_id=str(interaction.id), **args
+            bot.service.execute,
+            party_id,
+            actor(interaction),
+            action,
+            request_id=str(interaction.id) + (f":{receipt_key}" if receipt_key else ""),
+            **args,
         )
     await bot.presenter.refresh(p.id)
     return p
@@ -193,10 +198,7 @@ def party_view(p, *, mention=None, source_token=None):
             limit=150,
         )
     if p.voice:
-        if "common" in p.voice:
-            view.text(f"**공용 통화방** <#{p.voice['common']}>")
-        elif has_confirmed_teams(p):
-            view.text(f"**팀별 통화방** {len(p.voice)}개 · 입장 버튼에서 확인하세요.")
+        view.text("## 통화방\n" + voice_text(p, assigned_only=True, compact=True), limit=1150)
     if p.ready_active:
         view.section(
             f"준비 {len(p.ready)}/{len(p.participants)}명",

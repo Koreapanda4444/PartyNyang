@@ -7,9 +7,9 @@ import discord
 from .domain import RuleError, VoiceConflict, has_confirmed_teams, require
 from .interactions import actor, perform, reply
 from .menus import current, management_tabs
-from .panels import acknowledge, screen
-from .team_menu import choose_team
-from .ui import Menu, channel_pick, confirm_task
+from .messages import voice_text
+from .panels import acknowledge, screen, session
+from .ui import Menu, confirm_task
 
 
 async def get_voice(interaction, channel_id):
@@ -106,47 +106,123 @@ async def voice_links(i, p, all_teams=False, page=0):
     await reply(i, text, view=view)
 
 
+def sync_voice_draft(i, expected_revision, p):
+    panel = session(i)
+    draft = getattr(panel, "formation", None)
+    if draft and draft.party_id == p.id:
+        draft.voice = dict(p.voice)
+        if draft.party_revision == expected_revision:
+            draft.party_revision = p.revision
+
+
+async def managed_voice_party(i, party_id):
+    p = await current(i, party_id)
+    settings = await asyncio.to_thread(i.client.service.settings, p.guild_id)
+    i.client.service.authorize(p, actor(i), "voice", settings)
+    require(p.active, "종료된 모집입니다.")
+    return p
+
+
 @screen("통화방 관리")
 async def voice_menu(i, p, result=None):
+    await acknowledge(i)
+    p = await managed_voice_party(i, p.id)
     view = Menu(i, p.id)
     management_tabs(view, p, "voice")
 
-    async def selected(j, action):
-        latest = await current(j, p.id)
-        if action == "set":
+    async def move(j, target):
+        await acknowledge(j)
+        result = await move_members(j, p, target=target)
+        await voice_menu(j, await current(j, p.id), result)
 
-            async def picked(k, team):
-                async def channel_chosen(m, channels):
-                    await assign_voice(m, p.id, team, channels[0], expected_revision=latest.revision)
+    async def configure(j):
+        await voice_settings(j, await current(j, p.id))
 
-                await channel_pick(k, latest, "사용할 음성 채널", channel_chosen)
+    async def clear(j):
+        updated = await perform(j, p.id, "voice_clear", expected_revision=p.revision)
+        sync_voice_draft(j, p.revision, updated)
+        await voice_menu(j, updated, "모든 통화방 지정을 해제했습니다.")
 
-            await choose_team(j, latest, picked, common=True)
-        elif action == "clear":
-            await perform(j, p.id, "voice_clear")
-            await reply(j, "통화방 지정을 해제했습니다.")
-        elif action in {"teams", "common"}:
-            await acknowledge(j)
-            result = await move_members(j, latest, target=action)
-            await voice_menu(j, await current(j, p.id), result)
+    async def create(j):
+        from .formation import Formation
+        from .formation_voice import create_channels
 
-    view.select(
-        [
-            ("set", "공용·팀별 통화방 지정"),
-            ("clear", "모든 통화방 지정 해제"),
-            ("teams", "팀별 통화방으로 이동"),
-            ("common", "공용 통화방으로 집결"),
-        ],
-        selected,
-    )
-    channels = (
-        "\n".join(
-            ("공용" if k == "common" else p.team_names[int(k)]) + f": <#{v}>" for k, v in p.voice.items()
-        )
-        or "통화방 미지정"
-    )
+        await acknowledge(j)
+        latest = await managed_voice_party(j, p.id)
+        panel = session(j)
+        draft = getattr(panel, "voice_creation", None)
+        if (
+            draft is None
+            or draft.party_id != p.id
+            or draft.party_revision != latest.revision
+            or draft.teams != latest.teams
+        ):
+            draft = Formation.from_party(latest, str(j.user.id))
+            panel.voice_creation = draft
+        draft.confirmed = has_confirmed_teams(latest)
+        result = await create_channels(j, draft)
+        updated = await current(j, p.id)
+        if updated.revision == draft.party_revision:
+            sync_voice_draft(j, latest.revision, updated)
+        await voice_menu(j, updated, result)
+
+    view.button("팀별 통화방으로 이동", lambda j: move(j, "teams"), style=discord.ButtonStyle.primary)
+    view.button("공용 통화방으로 집결", lambda j: move(j, "common"), style=discord.ButtonStyle.primary)
+    view.button("통화방 설정", configure)
+    view.button("전체 지정 해제", clear, style=discord.ButtonStyle.danger)
+    view.button("팀별 채널 생성", create)
     await reply(
-        i, "## 현재 통화방\n" + channels + ("\n\n## 이동 결과\n" + result if result else ""), view=view
+        i,
+        "## 통화방 지정\n"
+        + voice_text(p, guild=i.guild)
+        + "\n\n집결은 모집을 종료하지 않습니다. 팀별 이동은 유효한 편성 확정 후 사용할 수 있습니다."
+        + ("\n\n## 이동·설정 결과\n" + result if result else ""),
+        view=view,
+    )
+
+
+@screen("통화방 설정")
+async def voice_settings(i, p, key="common", page=0):
+    await acknowledge(i)
+    p = await managed_voice_party(i, p.id)
+    view = Menu(i, p.id)
+    management_tabs(view, p, "voice")
+    options = [("common", "공용 통화방 (대기실)")] + [(str(n), name) for n, name in enumerate(p.team_names)]
+    require(key in dict(options), "설정할 팀이 변경되었습니다. 통화방 관리를 다시 여세요.")
+    pages = (len(options) + 24) // 25
+    page = min(max(page, 0), pages - 1)
+
+    async def chosen(j, value):
+        await voice_settings(j, await current(j, p.id), value, page)
+
+    view.select(options[page * 25 : (page + 1) * 25], chosen, "설정할 공용 대기실 또는 팀")
+    picker = discord.ui.ChannelSelect(
+        placeholder=dict(options)[key] + "의 음성 채널", channel_types=[discord.ChannelType.voice]
+    )
+
+    async def assign(j):
+        await acknowledge(j)
+        await assign_voice(j, p.id, key, str(picker.values[0].id), expected_revision=p.revision)
+
+    async def remove(j):
+        await assign_voice(j, p.id, key, None, expected_revision=p.revision)
+
+    picker.callback = assign
+    view.add_item(picker)
+    view.button("선택한 통화방 지정 해제", remove)
+    view.button("통화방 관리로", lambda j: voice_menu(j, p))
+    if page:
+        view.button("이전 통화방", lambda j: voice_settings(j, p, key, page - 1))
+    if page + 1 < pages:
+        view.button("다음 통화방", lambda j: voice_settings(j, p, key, page + 1))
+    await reply(
+        i,
+        "## "
+        + discord.utils.escape_markdown(dict(options)[key])
+        + " 설정\n"
+        + voice_text(p, guild=i.guild)
+        + "\n\n각 통화방은 독립적으로 지정·변경·해제합니다. 지정만으로 참가자를 이동하지 않습니다.",
+        view=view,
     )
 
 
@@ -241,7 +317,11 @@ def voice_warning(i, conflict):
     lines = [f"## 통화방 중복 사용\n<#{conflict.channel_id}>을 이미 사용 중입니다."]
     for row in conflict.conflicts[:8]:
         channel = i.guild.get_channel(int(row["source_channel"]))
-        title = row["title"] if channel and channel.permissions_for(i.user).view_channel else "다른 활성 모집"
+        title = (
+            row["title"]
+            if row.get("own") or channel and channel.permissions_for(i.user).view_channel
+            else "다른 활성 모집"
+        )
         lines.append(
             discord.utils.escape_markdown(title) + " · " + discord.utils.escape_markdown(row["team"])
         )
@@ -250,12 +330,15 @@ def voice_warning(i, conflict):
 
 
 async def assign_voice(i, party_id, team, channel_id, *, shared=False, expected_revision=None):
-    channel = await get_voice(i, channel_id)
-    for member in (i.user, i.guild.me):
-        permissions = channel.permissions_for(member)
-        require(permissions.view_channel and permissions.connect, "통화방 접근·연결 권한이 변경되었습니다.")
+    if channel_id is not None:
+        channel = await get_voice(i, channel_id)
+        for member in (i.user, i.guild.me):
+            permissions = channel.permissions_for(member)
+            require(
+                permissions.view_channel and permissions.connect, "통화방 접근·연결 권한이 변경되었습니다."
+            )
     try:
-        await perform(
+        updated = await perform(
             i,
             party_id,
             "voice",
@@ -273,4 +356,5 @@ async def assign_voice(i, party_id, team, channel_id, *, shared=False, expected_
 
         await confirm_task(i, voice_warning(i, conflict), accept)
         return
-    await reply(i, "통화방을 지정했습니다.")
+    sync_voice_draft(i, expected_revision, updated)
+    await reply(i, "통화방을 지정했습니다." if channel_id else "선택한 통화방 지정을 해제했습니다.")
