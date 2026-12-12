@@ -20,7 +20,9 @@ class BumpPresenter:
         return await asyncio.to_thread(self.service.get, party_id)
 
     def eligible(self, p, job):
-        return p.active and (not job["automatic"] or p.remindable and p.reminder_enabled)
+        return p.active and (
+            not job["automatic"] or p.remindable and p.reminder_enabled and p.reminder_mode == "bump"
+        )
 
     def matches(self, message, p, token):
         return message.author.id == self.presenter.bot.user.id and f"pp:{p.id}:roster:{token}" in set(

@@ -148,6 +148,7 @@ class Party:
     ready_active: bool = False
     ready: list[str] = field(default_factory=list)
     reminder_enabled: bool = False
+    reminder_mode: str = "reminder"
     reminder_minutes: int = 10
     reminder_channel: str | None = None
     next_reminder: float | None = None
@@ -250,6 +251,7 @@ def validate_settings(s):
 
 
 def validate_party(p: Party, settings):
+    require(p.reminder_mode in {"reminder", "bump"}, "지원하지 않는 모집 알림 방식입니다.")
     require(1 <= p.capacity <= 500, "모집 인원은 1~500명입니다.")
     require(0 < len(p.game.strip()) <= 100, "게임 이름은 1~100자입니다.")
     require(0 < len(p.title.strip()) <= 100, "제목은 1~100자입니다.")

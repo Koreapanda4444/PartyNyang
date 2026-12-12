@@ -281,6 +281,11 @@ class Presenter:
             return
         if kind != "reminder" and (not s["events"].get(kind, True) or not p.events.get(kind, True)):
             return
+        if kind == "reminder" and payload.get("mode", p.reminder_mode) == "bump":
+            pending = await asyncio.to_thread(self.service.request_bump, p.id, automatic=True)
+            if pending and pending.bump_job:
+                await self.bumps.process(p.id)
+            return
         target = (
             (p.reminder_channel if kind == "reminder" else None) or s["notification_channel"] or p.channel_id
         )

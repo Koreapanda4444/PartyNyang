@@ -674,6 +674,7 @@ class Service:
             require(a["reminder_minutes"] >= s["min_reminder_minutes"], "서버 최소 알림 간격을 확인하세요.")
         allowed = {
             "reminder_enabled",
+            "reminder_mode",
             "reminder_minutes",
             "reminder_channel",
             "delete_previous",
@@ -700,7 +701,7 @@ class Service:
             f"즉시 알림은 {s['instant_cooldown']}초마다 사용할 수 있습니다.",
         )
         p.last_instant = now
-        self.emit(c, p, "reminder", {"manual": True})
+        self.emit(c, p, "reminder", {"manual": True, "mode": "reminder"})
 
     def tick(self):
         now = self.clock()
@@ -772,7 +773,9 @@ class Service:
                 and c.execute(select(receipts.c.id).where(receipts.c.id == str(request_id))).first()
             ):
                 return p
-            if automatic and (not p.remindable or not p.reminder_enabled or p.bump_job):
+            if automatic and (
+                not p.remindable or not p.reminder_enabled or p.reminder_mode != "bump" or p.bump_job
+            ):
                 return None
             require(p.active, "종료·취소·삭제된 모집은 끌어올릴 수 없습니다.")
             require(p.message_id is not None, "원본 모집 게시가 완료된 뒤 사용하세요.")

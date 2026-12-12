@@ -5,7 +5,7 @@ import asyncio
 import discord
 
 from .domain import EVENTS, require
-from .interactions import perform, reply
+from .interactions import bump, perform, reply
 from .menus import current, management_tabs
 from .panels import acknowledge, screen
 from .ui import Form, Menu, channel_pick
@@ -61,6 +61,26 @@ async def reminder_menu(i, p):
     view = Menu(i, p.id)
     management_tabs(view, p, "reminders")
 
+    async def mode_changed(j, mode):
+        await perform(
+            j,
+            p.id,
+            "reminder",
+            reminder_enabled=mode != "off",
+            **({"reminder_mode": mode} if mode != "off" else {}),
+        )
+        await reply(j, "자동 알림 방식을 변경했습니다.")
+
+    view.select(
+        [
+            ("off", "사용 안 함"),
+            ("reminder", "간단한 리마인더 전송"),
+            ("bump", "전체 모집 메시지 끌어올리기"),
+        ],
+        mode_changed,
+        "자동 알림 방식",
+    )
+
     async def selected(j, action):
         latest = await current(j, p.id)
         if action == "interval":
@@ -115,13 +135,27 @@ async def reminder_menu(i, p):
         selected,
     )
     role = await asyncio.to_thread(i.client.service.effective_role, p)
+
+    async def instant(j):
+        await perform(j, p.id, "instant")
+        await reply(j, "즉시 알림을 예약했습니다.")
+
+    view.button("즉시 알림", instant)
+    view.button("즉시 끌어올리기", lambda j: bump(j, p.id))
     source = {"auto": "게임 기본 역할", "custom": "직접 지정", "legacy": "기존 설정"}[p.mention_role_source]
     role_text = f"<@&{role}>" if role else "멘션 안 함"
+    mode_text = (
+        "사용 안 함"
+        if not p.reminder_enabled
+        else {"reminder": "간단한 리마인더", "bump": "전체 모집 끌어올리기"}[p.reminder_mode]
+    )
     await reply(
         i,
         f"알림 대상: {role_text} · {source}\n"
-        f"주기적 알림 {'켜짐' if p.reminder_enabled else '꺼짐'} · {p.reminder_minutes}분\n"
-        f"이전 알림 자동 삭제 {'켜짐' if p.delete_previous else '꺼짐'} · 반복 역할 멘션 {'켜짐' if p.repeat_mentions else '꺼짐'}",
+        f"## 자동 알림: {mode_text}\n간격 {p.reminder_minutes}분\n"
+        f"이전 리마인더 삭제 {'켜짐' if p.delete_previous else '꺼짐'} · 반복 역할 멘션 {'켜짐' if p.repeat_mentions else '꺼짐'}\n"
+        "끌어올리기는 원본 모집 채널에 게시하며 별도 리마인더를 보내지 않습니다."
+        + ("\n이전 끌어올리기 작업을 복구·정리 중입니다." if p.bump_job else ""),
         view=view,
     )
 

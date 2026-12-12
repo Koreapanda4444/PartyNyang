@@ -43,6 +43,7 @@ async def settings_menu(i, tab="base"):
                     ("reminder_minutes", "기본 알림 간격 (분)", 5),
                     ("min_reminder_minutes", "최소 알림 간격 (분, 최소 5)", 5),
                     ("instant_cooldown", "즉시 알림 대기시간 (초, 최소 60)", 5),
+                    ("bump_cooldown", "끌어올리기 대기시간 (초, 1~86400)", 5),
                     ("before_start_minutes", "게임 시작 몇 분 전 알림", 5),
                 ]
             )
@@ -113,6 +114,7 @@ async def settings_menu(i, tab="base"):
             f"자동 마감 {s['auto_close_minutes']}분 (0: 해제)\n\n## 알림 기본값\n"
             f"기본 {s['reminder_minutes']}분 / 최소 {s['min_reminder_minutes']}분\n"
             f"즉시 알림 대기 {s['instant_cooldown']}초 · 시작 {s['before_start_minutes']}분 전 알림\n"
+            f"끌어올리기 대기 {s['bump_cooldown']}초 (모집별 공유)\n"
             f"주기적 알림 {'켜짐' if s['reminder_enabled'] else '꺼짐'} · 이전 알림 삭제 {'켜짐' if s['delete_previous'] else '꺼짐'}\n"
             f"반복 역할 멘션 {'켜짐' if s['repeat_mentions'] else '꺼짐'}"
         )
