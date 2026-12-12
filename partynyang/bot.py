@@ -101,15 +101,26 @@ class PartyNyang(commands.Bot):
     async def messages_deleted(self, guild_id, message_ids):
         ids = {str(message_id) for message_id in message_ids}
         for p in await asyncio.to_thread(self.service.list, str(guild_id), active=True):
-            if p.message_id in ids:
-                async with self.presenter.locks[p.id]:
+            async with self.presenter.locks[p.id]:
+                p = await asyncio.to_thread(self.service.get, p.id, str(guild_id))
+                if p.message_id in ids:
+                    if p.bump_job and p.bump_job["state"] in {"sending", "posted"}:
+                        await self.presenter.bumps.process(p.id, recover_only=True)
+                        p = await asyncio.to_thread(self.service.get, p.id, str(guild_id))
+                        if p.message_id not in ids or p.bump_job and p.bump_job["state"] != "cleanup":
+                            continue
+                    if p.bump_job and p.bump_job["state"] == "pending":
+                        await asyncio.to_thread(self.service.clear_bump, p.id, p.bump_job["token"])
                     await asyncio.to_thread(self.presenter.orphan, p.id)
                     cleaned = await self.presenter.delete_reminder(p)
                     await asyncio.to_thread(self.service.message_state, p.id, dirty=not cleaned)
-            elif p.reminder_message_id in ids:
-                await asyncio.to_thread(
-                    self.service.message_state, p.id, reminder_message_id=None, reminder_message_channel=None
-                )
+                elif p.reminder_message_id in ids:
+                    await asyncio.to_thread(
+                        self.service.message_state,
+                        p.id,
+                        reminder_message_id=None,
+                        reminder_message_channel=None,
+                    )
 
     async def on_guild_channel_delete(self, channel):
         affected = await asyncio.to_thread(self.service.list, str(channel.guild.id), active=True)

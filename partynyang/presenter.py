@@ -10,6 +10,7 @@ import discord
 from aiohttp import ClientError
 from sqlalchemy import delete, update
 
+from .bumping import BumpPresenter
 from .components import Card, matches_reminder, matches_source, safe
 from .db import outbox, parties
 from .domain import has_confirmed_teams, require
@@ -36,6 +37,20 @@ class Presenter:
         self.locks = defaultdict(asyncio.Lock)
         self.reminder_checked = set()
         self.recovery_after = {}
+        self.bumps = BumpPresenter(self)
+
+    async def bump(self, party_id, actor, *, request_id=None, source_message_id=None):
+        async with self.locks[party_id]:
+            if source_message_id is not None:
+                current = await asyncio.to_thread(self.service.get, party_id, actor.guild_id)
+                require(
+                    current.message_id == source_message_id,
+                    "모집 위치가 변경되었습니다. /목록에서 최신 원본을 열어 주세요.",
+                )
+            p = await asyncio.to_thread(self.service.request_bump, party_id, actor, request_id=request_id)
+            if p.bump_job:
+                await self.bumps.process(party_id)
+        await self.refresh(party_id)
 
     async def channel(self, channel_id, guild_id):
         channel = self.bot.get_channel(int(channel_id)) or await self.bot.fetch_channel(int(channel_id))
@@ -59,6 +74,11 @@ class Presenter:
         async with self.locks[party_id]:
             p = await asyncio.to_thread(self.service.get, party_id)
             try:
+                if p.bump_job:
+                    await self.bumps.process(party_id)
+                    p = await asyncio.to_thread(self.service.get, party_id)
+                    if p.bump_job and p.bump_job["state"] != "cleanup":
+                        return
                 try:
                     channel = await self.channel(p.channel_id, p.guild_id)
                 except discord.NotFound:
@@ -180,6 +200,7 @@ class Presenter:
         return None
 
     async def restore_reminder_views(self, p):
+        complete = True
         rows = await asyncio.to_thread(self.service.reminder_history, p.id)
         if p.reminder_message_id and not any(r["message_id"] == p.reminder_message_id for r in rows):
             rows.append({"message_id": p.reminder_message_id, "channel_id": p.reminder_message_channel})
@@ -198,7 +219,9 @@ class Presenter:
             except discord.NotFound:
                 await asyncio.to_thread(self.service.forget_reminder, row["message_id"])
             except discord.Forbidden:
+                complete = False
                 log.debug("기존 리마인더의 표시를 변경할 수 없습니다: %s", row["message_id"])
+        return complete
 
     async def recover_uncertain_reminders(self):
         grouped = defaultdict(list)
@@ -347,7 +370,7 @@ class Presenter:
         await asyncio.to_thread(self.service.tick)
         await self.recover_uncertain_reminders()
         for p in await asyncio.to_thread(self.service.list, include_deleted=True):
-            if p.dirty:
+            if p.dirty or p.bump_job:
                 try:
                     await self.refresh(p.id)
                 except (discord.HTTPException, OSError, ClientError):

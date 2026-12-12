@@ -72,7 +72,8 @@ def custom_ids(message):
 def matches_source(message, party_id):
     from .messages import matches_recruitment_footer
 
-    if f"pp:{party_id}:roster" in set(custom_ids(message)):
+    prefix = f"pp:{party_id}:roster"
+    if any(value == prefix or value.startswith(prefix + ":") for value in custom_ids(message)):
         return True
     return any(matches_recruitment_footer(e.footer.text, party_id) for e in getattr(message, "embeds", ()))
 

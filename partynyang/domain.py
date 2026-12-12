@@ -99,6 +99,7 @@ def default_settings():
         reminder_minutes=10,
         min_reminder_minutes=5,
         instant_cooldown=60,
+        bump_cooldown=60,
         delete_previous=True,
         repeat_mentions=False,
         before_start_minutes=10,
@@ -117,6 +118,10 @@ class Party:
     capacity: int
     description: str = ""
     message_id: str | None = None
+    source_token: str | None = None
+    last_bump: float | None = None
+    bump_job: dict | None = None
+    linked_messages: dict[str, dict] = field(default_factory=dict)
     deputies: list[str] = field(default_factory=list)
     participants: list[str] = field(default_factory=list)
     waiting: list[str] = field(default_factory=list)
@@ -231,6 +236,7 @@ def validate_settings(s):
         ("reminder_minutes", 5, 10080),
         ("min_reminder_minutes", 5, 10080),
         ("instant_cooldown", 60, 86400),
+        ("bump_cooldown", 1, 86400),
         ("before_start_minutes", 0, 10080),
     ]:
         require(type(s[key]) is int and low <= s[key] <= high, f"{key}: {low}~{high} 범위여야 합니다.")

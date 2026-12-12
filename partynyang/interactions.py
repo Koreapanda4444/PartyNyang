@@ -6,8 +6,8 @@ import re
 
 import discord
 
-from .components import Card, safe
-from .domain import Actor, RuleError, has_confirmed_teams
+from .components import Card, matches_source, safe
+from .domain import Actor, RuleError, has_confirmed_teams, require
 from .messages import jump, names, stamp
 from .panels import acknowledge, session
 
@@ -68,6 +68,7 @@ async def perform(interaction, party_id, action, **args):
     await acknowledge(interaction)
     bot = interaction.client
     async with bot.presenter.locks[party_id]:
+        await check_source(interaction, party_id)
         p = await asyncio.to_thread(
             bot.service.execute, party_id, actor(interaction), action, request_id=str(interaction.id), **args
         )
@@ -75,10 +76,31 @@ async def perform(interaction, party_id, action, **args):
     return p
 
 
+async def check_source(interaction, party_id):
+    message = getattr(interaction, "message", None)
+    if message and matches_source(message, party_id):
+        p = await asyncio.to_thread(interaction.client.service.get, party_id, str(interaction.guild_id))
+        require(
+            str(message.id) == p.message_id, "모집 위치가 변경되었습니다. /목록에서 최신 원본을 열어 주세요."
+        )
+
+
+async def bump(interaction, party_id):
+    await acknowledge(interaction)
+    message = getattr(interaction, "message", None)
+    source_id = str(message.id) if message and matches_source(message, party_id) else None
+    await interaction.client.presenter.bump(
+        party_id, actor(interaction), request_id=str(interaction.id), source_message_id=source_id
+    )
+    if session(interaction):
+        await session(interaction).refresh(interaction)
+
+
 class ActionButton(
-    discord.ui.DynamicItem[discord.ui.Button], template=r"pp:(?P<party>[a-f0-9]{16}):(?P<action>[a-z_]+)"
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"pp:(?P<party>[a-f0-9]{16}):(?P<action>[a-z_]+)(?::(?P<source>[a-f0-9]{20}))?",
 ):
-    def __init__(self, party_id, action, label=None, disabled=False):
+    def __init__(self, party_id, action, label=None, disabled=False, *, source_token=None):
         self.party_id, self.action = party_id, action
         style = {
             "join": discord.ButtonStyle.success,
@@ -91,17 +113,24 @@ class ActionButton(
         }.get(action, discord.ButtonStyle.secondary)
         super().__init__(
             discord.ui.Button(
-                label=label or action, custom_id=f"pp:{party_id}:{action}", disabled=disabled, style=style
+                label=label or action,
+                custom_id=f"pp:{party_id}:{action}" + (f":{source_token}" if source_token else ""),
+                disabled=disabled,
+                style=style,
             )
         )
 
     @classmethod
     async def from_custom_id(cls, interaction, item, match: re.Match):
-        return cls(match["party"], match["action"], item.label)
+        return cls(match["party"], match["action"], item.label, source_token=match["source"])
 
     async def callback(self, interaction):
         try:
-            if self.action in {"join", "leave", "ready"}:
+            if self.action != "roster":
+                await check_source(interaction, self.party_id)
+            if self.action == "bump":
+                await bump(interaction, self.party_id)
+            elif self.action in {"join", "leave", "ready"}:
                 await perform(interaction, self.party_id, self.action)
             elif self.action in {"start", "end"}:
                 from .menus import public_control
@@ -120,7 +149,7 @@ class ActionButton(
             await report_error(interaction, exc)
 
 
-def party_view(p, *, mention=None):
+def party_view(p, *, mention=None, source_token=None):
     colors = {
         "모집 중": 0x8B5CF6,
         "모집 완료": 0x4F9D82,
@@ -194,8 +223,8 @@ def party_view(p, *, mention=None):
             buttons.append(ActionButton(p.id, "end", "게임 종료"))
         elif len(p.participants) >= p.capacity:
             buttons.append(ActionButton(p.id, "start", "게임 시작"))
-        buttons.append(ActionButton(p.id, "manage", "모집 관리"))
-    buttons.append(ActionButton(p.id, "roster", "전체 명단"))
+        buttons += [ActionButton(p.id, "bump", "끌어올리기"), ActionButton(p.id, "manage", "모집 관리")]
+    buttons.append(ActionButton(p.id, "roster", "전체 명단", source_token=source_token or p.source_token))
     view.controls(*buttons)
     return view
 

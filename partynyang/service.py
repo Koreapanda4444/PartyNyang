@@ -759,6 +759,83 @@ class Service:
                 setattr(p, key, value)
             c.execute(update(parties).where(parties.c.id == p.id).values(data=p.dump()))
 
+    def request_bump(self, party_id, actor=None, *, request_id=None, automatic=False):
+        now = self.clock()
+        with self.db.transaction() as c:
+            p = self.get(party_id, actor.guild_id if actor else None, c)
+            s = self.settings(p.guild_id, c)
+            if not automatic:
+                require(actor is not None, "끌어올리기 권한이 필요합니다.")
+                self.authorize(p, actor, "bump", s)
+            if (
+                request_id
+                and c.execute(select(receipts.c.id).where(receipts.c.id == str(request_id))).first()
+            ):
+                return p
+            if automatic and (not p.remindable or not p.reminder_enabled or p.bump_job):
+                return None
+            require(p.active, "종료·취소·삭제된 모집은 끌어올릴 수 없습니다.")
+            require(p.message_id is not None, "원본 모집 게시가 완료된 뒤 사용하세요.")
+            require(p.bump_job is None, "이전 끌어올리기 작업을 복구·정리 중입니다. 잠시 후 다시 시도하세요.")
+            remaining = s["bump_cooldown"] - (now - p.last_bump) if p.last_bump is not None else 0
+            if automatic and remaining > 0:
+                return None
+            require(
+                remaining <= 0, f"끌어올리기는 {max(1, int(remaining + 0.999))}초 후 다시 사용할 수 있습니다."
+            )
+            p.bump_job = dict(
+                token=uuid.uuid4().hex[:20],
+                old_message_id=p.message_id,
+                new_message_id=None,
+                channel_id=p.channel_id,
+                state="pending",
+                created=now,
+                started=None,
+                retry_after=0,
+                automatic=automatic,
+            )
+            self.message_state_in(c, p)
+            if request_id:
+                c.execute(insert(receipts).values(id=str(request_id), party_id=p.id, created=now))
+            return p
+
+    def update_bump(self, party_id, token, **values):
+        with self.db.transaction() as c:
+            p = self.get(party_id, conn=c)
+            require(p.bump_job and p.bump_job["token"] == token, "끌어올리기 작업이 변경되었습니다.")
+            require(
+                set(values) <= {"state", "new_message_id", "started", "retry_after"},
+                "잘못된 교체 상태입니다.",
+            )
+            p.bump_job = {**p.bump_job, **values}
+            self.message_state_in(c, p)
+            return p
+
+    def adopt_bump(self, party_id, token):
+        with self.db.transaction() as c:
+            p = self.get(party_id, conn=c)
+            job = p.bump_job
+            require(
+                job and job["token"] == token and job["new_message_id"],
+                "새 모집 메시지를 확인하지 못했습니다.",
+            )
+            if job["state"] == "cleanup":
+                return p
+            require(p.message_id == job["old_message_id"], "원본 모집 메시지가 이미 변경되었습니다.")
+            p.message_id, p.source_token = job["new_message_id"], token
+            p.last_bump, p.dirty = self.clock(), True
+            p.bump_job = {**job, "state": "cleanup", "retry_after": 0}
+            self.message_state_in(c, p)
+            return p
+
+    def clear_bump(self, party_id, token):
+        with self.db.transaction() as c:
+            p = self.get(party_id, conn=c)
+            if p.bump_job and p.bump_job["token"] == token:
+                p.bump_job = None
+                self.message_state_in(c, p)
+            return p
+
     def mark_clean(self, party_id, revision):
         with self.db.transaction() as c:
             p = self.get(party_id, conn=c)

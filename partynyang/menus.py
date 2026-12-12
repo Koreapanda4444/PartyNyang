@@ -5,7 +5,7 @@ import asyncio
 import discord
 
 from .domain import parse_time, require
-from .interactions import actor, perform, reply
+from .interactions import actor, bump, perform, reply
 from .messages import names, stamp
 from .panels import Frame, extras, screen, store
 from .ui import Form, Menu, confirm, ids, user_pick
@@ -69,6 +69,7 @@ async def open_party_menu(interaction, party_id, action="manage", *, tab="basic"
         return await reminder_menu(interaction, p)
     view = Menu(interaction, p.id)
     management_tabs(view, p, tab)
+    view.button("끌어올리기", lambda j: bump(j, p.id))
     if tab == "basic":
         options = [("edit", "게임·제목·설명 수정"), ("schedule", "시작·마감 시간 수정")]
         body = f"## {discord.utils.escape_markdown(p.title)}\n{discord.utils.escape_markdown(p.game)} · {p.status}\n### {len(p.participants)}/{p.capacity}명 · 남은 자리 {p.capacity - len(p.participants)}명\n시작 {stamp(p.starts_at)}\n마감 {stamp(p.closes_at)}\n\n{discord.utils.escape_markdown(p.description)}"
