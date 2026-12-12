@@ -122,6 +122,7 @@ class Party:
     last_bump: float | None = None
     bump_job: dict | None = None
     linked_messages: dict[str, dict] = field(default_factory=dict)
+    source_links_indexed: bool = False
     deputies: list[str] = field(default_factory=list)
     participants: list[str] = field(default_factory=list)
     waiting: list[str] = field(default_factory=list)

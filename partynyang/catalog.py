@@ -80,6 +80,12 @@ async def public_list(i):
         card.text("현재 활성 모집이 없습니다. `/모집`으로 새 모집을 만드세요.")
     card.controls(Portal("list"))
     await reply(i, view=card, ephemeral=False)
+    message = await i.original_response()
+    for p in items[:5]:
+        if p.message_id:
+            await asyncio.to_thread(
+                i.client.service.record_source_link, p.id, str(message.id), str(i.channel_id), p.message_id
+            )
 
 
 async def public_help(i):

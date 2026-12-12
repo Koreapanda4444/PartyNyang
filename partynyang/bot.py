@@ -103,6 +103,8 @@ class PartyNyang(commands.Bot):
         for p in await asyncio.to_thread(self.service.list, str(guild_id), active=True):
             async with self.presenter.locks[p.id]:
                 p = await asyncio.to_thread(self.service.get, p.id, str(guild_id))
+                if not p.active:
+                    continue
                 if p.message_id in ids:
                     if p.bump_job and p.bump_job["state"] in {"sending", "posted"}:
                         await self.presenter.bumps.process(p.id, recover_only=True)

@@ -807,10 +807,12 @@ class Service:
             p = self.get(party_id, conn=c)
             require(p.bump_job and p.bump_job["token"] == token, "끌어올리기 작업이 변경되었습니다.")
             require(
-                set(values) <= {"state", "new_message_id", "started", "retry_after"},
+                set(values) <= {"state", "new_message_id", "started", "retry_after", "links_indexed"},
                 "잘못된 교체 상태입니다.",
             )
             p.bump_job = {**p.bump_job, **values}
+            if values.get("links_indexed"):
+                p.source_links_indexed = True
             self.message_state_in(c, p)
             return p
 
@@ -838,6 +840,22 @@ class Service:
                 p.bump_job = None
                 self.message_state_in(c, p)
             return p
+
+    def record_source_link(self, party_id, message_id, channel_id, source_id):
+        with self.db.transaction() as c:
+            p = self.get(party_id, conn=c)
+            p.linked_messages[str(message_id)] = {"channel_id": str(channel_id), "source_id": source_id}
+            self.message_state_in(c, p)
+
+    def update_source_link(self, party_id, message_id, source_id, *, remove=False):
+        with self.db.transaction() as c:
+            p = self.get(party_id, conn=c)
+            if message_id in p.linked_messages:
+                if remove:
+                    p.linked_messages.pop(message_id)
+                else:
+                    p.linked_messages[message_id]["source_id"] = source_id
+                self.message_state_in(c, p)
 
     def mark_clean(self, party_id, revision):
         with self.db.transaction() as c:

@@ -13,7 +13,7 @@ from sqlalchemy import delete, update
 from .bumping import BumpPresenter
 from .components import Card, matches_reminder, matches_source, safe
 from .db import outbox, parties
-from .domain import has_confirmed_teams, require
+from .domain import RuleError, has_confirmed_teams, require
 from .interactions import party_view, reminder_view
 from .messages import jump, stamp
 
@@ -135,6 +135,7 @@ class Presenter:
                     self.reminder_checked.add(p.id)
                 if not p.active and not await self.delete_reminder(p):
                     return
+                await self.bumps.refresh_links(p.id)
                 await asyncio.to_thread(self.service.mark_clean, p.id, p.revision)
             except discord.NotFound:
                 log.warning("원본 메시지 또는 채널이 삭제됨: %s", p.id)
@@ -146,9 +147,22 @@ class Presenter:
                     await asyncio.to_thread(self.service.message_state, p.id, dirty=True)
             except discord.Forbidden:
                 log.warning("원본 메시지 접근 권한 없음: %s", p.id)
+                await self.defer_bump(p.id)
+
+            except RuleError:
+                log.warning("모집 메시지 교체를 재시도합니다: %s", p.id, exc_info=True)
+                await self.defer_bump(p.id)
 
             except (discord.HTTPException, OSError, ClientError):
                 log.exception("모집 메시지 갱신 실패: %s", p.id)
+                await self.defer_bump(p.id)
+
+    async def defer_bump(self, party_id):
+        p = await asyncio.to_thread(self.service.get, party_id)
+        if p.bump_job:
+            await asyncio.to_thread(
+                self.service.update_bump, p.id, p.bump_job["token"], retry_after=self.service.clock() + 30
+            )
 
     async def delete_message(self, channel, message_id):
         try:
@@ -341,7 +355,7 @@ class Presenter:
                 card.text(mentions)
             if jump(p):
                 card.controls(discord.ui.Button(label="원본 모집 보기", url=jump(p)))
-            await channel.send(
+            message = await channel.send(
                 view=card,
                 allowed_mentions=discord.AllowedMentions(
                     everyone=False,
@@ -350,6 +364,10 @@ class Presenter:
                 ),
                 nonce=f"e{row['id']}-{start}",
             )
+            if p.message_id:
+                await asyncio.to_thread(
+                    self.service.record_source_link, p.id, str(message.id), str(channel.id), p.message_id
+                )
 
     async def drain(self):
         blocked = []
@@ -375,9 +393,14 @@ class Presenter:
         await asyncio.to_thread(self.service.tick)
         await self.recover_uncertain_reminders()
         for p in await asyncio.to_thread(self.service.list, include_deleted=True):
-            if p.dirty or p.bump_job:
+            if (
+                p.dirty
+                or p.bump_job
+                or any(link["source_id"] != p.message_id for link in p.linked_messages.values())
+            ):
                 try:
                     await self.refresh(p.id)
-                except (discord.HTTPException, OSError, ClientError):
+                except Exception:
                     log.exception("모집 정리를 다음 주기에 재시도합니다: %s", p.id)
+                    await self.defer_bump(p.id)
         await self.drain()
