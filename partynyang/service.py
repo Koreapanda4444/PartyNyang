@@ -683,6 +683,7 @@ class Service(TeamStore):
 
     def _ready(self, c, p, actor, a, s, now):
         require("round_id" not in a or has_confirmed_teams(p), "편성이 변경되었습니다. 다시 확정하세요.")
+        require("round_id" not in a or actor.id in p.targets, "편성에 포함된 참가자만 응답할 수 있습니다.")
         require(
             a.get("round_id", p.ready_round) == p.ready_round,
             "새 준비 확인이 시작되었습니다. 최신 버튼을 사용하세요.",

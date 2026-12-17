@@ -30,7 +30,7 @@ async def member_management(i, d, action="assign", team=0, page=0):
         view.select(
             [(str(n), name) for n, name in enumerate(d.as_party().team_names)],
             lambda j, value: member_management(j, d, action, int(value), page),
-            "배치할 팀",
+            "배치 대상 · " + d.as_party().team_names[team],
         )
     users = (
         d.participants
@@ -68,7 +68,12 @@ async def member_management(i, d, action="assign", team=0, page=0):
     pager(view, page, pages, lambda j, n: member_management(j, d, action, team, n))
     await reply(
         i,
-        f"## 미배치 {len(d.unassigned)}명 · 팀 고정 {len(d.locks)}명\n"
+        (
+            f"## 배치 대상 · {discord.utils.escape_markdown(d.as_party().team_names[team])}\n"
+            if action == "assign"
+            else ""
+        )
+        + f"## 미배치 {len(d.unassigned)}명 · 팀 고정 {len(d.locks)}명\n"
         + people_text(d.unassigned[page * 25 : (page + 1) * 25])
         + "\n\n참가자를 선택하면 바로 반영합니다. 모든 참가자를 배치한 뒤 팀을 확정하세요.",
         view=view,

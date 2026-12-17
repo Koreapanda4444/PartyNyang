@@ -121,6 +121,22 @@ class RecruitmentTests(unittest.TestCase):
             self.service.execute(p.id, Actor("3", "1"), "join")
         self.assertFalse(p.accepting)
 
+    def test_match_readiness_excludes_members_outside_selected_roster(self):
+        from partynyang.team_results import result_payload
+
+        d = Formation.from_party(self.party, self.owner.id)
+        d.set_members(["1", "2", "3", "4"])
+        d.form()
+        p = self.apply(d, result_channel="100")
+        p = self.service.execute(p.id, self.owner, "ready_start")
+        self.service.execute(p.id, Actor("9", "1"), "ready")
+        with self.assertRaises(RuleError):
+            self.service.execute(p.id, Actor("9", "1"), "ready", round_id=p.ready_round)
+        self.service.execute(p.id, Actor("1", "1"), "ready", round_id=p.ready_round)
+        key = "p:" + p.id
+        payload = result_payload(key, self.service.result(key))
+        self.assertIn("준비 확인 1/4명", payload["embed"].description)
+
 
 class SessionStorageTests(unittest.TestCase):
     def setUp(self):

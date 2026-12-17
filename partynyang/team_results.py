@@ -31,9 +31,10 @@ def result_payload(key, data, page=None):
     if rooms:
         embed.description = ((embed.description or "") + "\n\n" + rooms)[:4000]
     if data["ready_active"]:
-        embed.description = (
-            (embed.description or "") + f"\n\n준비 확인 {len(data['ready'])}/{len(p.targets)}명"
-        )[:4096]
+        ready = set(data["ready"]) & set(p.targets)
+        embed.description = ((embed.description or "") + f"\n\n준비 확인 {len(ready)}/{len(p.targets)}명")[
+            :4096
+        ]
     embed.set_footer(text=embed.footer.text + " · 편성 " + key)
     view = discord.ui.View(timeout=None)
     view.add_item(ResultButton(key, "manage", page, disabled=not data["active"]))

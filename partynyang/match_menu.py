@@ -32,7 +32,11 @@ async def match_controls(i, view, d, page):
     page = min(max(0, page), pages - 1)
     if d.party_id:
         current = await asyncio.to_thread(i.client.service.get, d.party_id, d.guild_id)
-        d.ready_active, d.ready, d.ready_round = current.ready_active, current.ready, current.ready_round
+        d.ready_active, d.ready, d.ready_round = (
+            current.ready_active,
+            [u for u in current.ready if u in d.participants],
+            current.ready_round,
+        )
 
     async def move(j, target):
         await acknowledge(j)
