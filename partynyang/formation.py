@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from math import ceil
 
 from .domain import Party, check_teams, require, reroll_teams, validate_pairs
@@ -28,6 +28,22 @@ class Formation:
     confirmed: bool = False
     public_message: object = None
     revision: int = 0
+    id: str | None = None
+    stored_revision: int = 0
+    active: bool = True
+    created_at: float = 0
+    ended_at: float | None = None
+    ready_active: bool = False
+    ready: list[str] = field(default_factory=list)
+
+    def dump(self):
+        data = asdict(self)
+        data.pop("public_message", None)
+        return data
+
+    @classmethod
+    def load(cls, data):
+        return cls(**deepcopy(data))
 
     @classmethod
     def from_party(cls, p, owner):
@@ -70,6 +86,7 @@ class Formation:
     def changed(self, *, clear=True):
         self.revision += 1
         self.confirmed = False
+        self.ready_active, self.ready = False, []
         if clear:
             self.teams = []
 

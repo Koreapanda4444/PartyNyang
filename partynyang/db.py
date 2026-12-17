@@ -3,7 +3,20 @@ from __future__ import annotations
 from contextlib import contextmanager
 from pathlib import Path
 
-from sqlalchemy import JSON, Column, Float, Integer, MetaData, String, Table, create_engine, event, text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    Float,
+    Index,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    create_engine,
+    event,
+    text,
+)
 from sqlalchemy.pool import StaticPool
 
 from .config import resolve_database_url
@@ -96,4 +109,29 @@ reminders = Table(
     Column("message_id", String, primary_key=True),
     Column("party_id", String, nullable=False, index=True),
     Column("channel_id", String, nullable=False),
+)
+
+team_sessions = Table(
+    "team_sessions",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("guild_id", String, nullable=False),
+    Column("owner_id", String, nullable=False),
+    Column("active", Boolean, nullable=False),
+    Column("data", JSON, nullable=False),
+)
+Index(
+    "ix_active_team_owner",
+    team_sessions.c.guild_id,
+    team_sessions.c.owner_id,
+    unique=True,
+    sqlite_where=team_sessions.c.active.is_(True),
+)
+
+team_results = Table(
+    "team_results",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("guild_id", String, nullable=False),
+    Column("data", JSON, nullable=False),
 )

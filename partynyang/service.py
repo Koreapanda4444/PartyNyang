@@ -18,9 +18,10 @@ from .domain import (
     validate_party,
     validate_settings,
 )
+from .team_store import TeamStore
 
 
-class Service:
+class Service(TeamStore):
     def __init__(self, db, clock=time.time):
         self.db, self.clock = db, clock
 
