@@ -540,8 +540,10 @@ async def confirm_formation(i, d):
 
 
 async def result_controls(i, view, d, page):
+    from .formation_members import member_management
     from .formation_voice import formation_voice
 
+    view.button("수동 배치 · 팀 고정", lambda j: member_management(j, d))
     if not d.teams:
         view.button("편성하기", lambda j: generate(j, d), style=discord.ButtonStyle.success)
         view.button("통화방 관리", lambda j: formation_voice(j, d))
@@ -578,6 +580,7 @@ async def result_controls(i, view, d, page):
     return (
         body
         + f"\n\n**{'확정 · 전체 공개됨' if d.confirmed else '미리보기 · 진행자에게만 보임'}** · {page + 1}/{pages}"
+        + (f"\n미배치 {len(d.unassigned)}명 · 팀 고정 {len(d.locks)}명")
         + ("\n맞밸 상대는 같은 줄에 표시합니다." if d.mode == "balance" else "\n랜덤 편성 결과입니다.")
     )
 

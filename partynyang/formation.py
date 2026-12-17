@@ -4,7 +4,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, fields
 from math import ceil
 
-from .domain import Party, check_teams, require, reroll_teams, validate_pairs
+from .domain import Party, check_teams, require, reroll_teams, team_capacities, validate_pairs
 
 
 @dataclass
@@ -111,6 +111,11 @@ class Formation:
             pairs[index] = list(users)
         validate_pairs(pairs, self.participants)
         require(self.count == 2, "맞밸을 지정하려면 팀 개수를 2개로 설정하세요.")
+        for left, right in pairs:
+            require(
+                left not in self.locks or right not in self.locks or self.locks[left] != self.locks[right],
+                "같은 팀에 고정된 두 사람입니다. 먼저 팀 고정을 해제하세요.",
+            )
         self.pairs = pairs
         self.mode = "balance"
         self.changed()
@@ -120,6 +125,20 @@ class Formation:
         require(size is None or type(size) is int and 1 <= size <= 250, "팀당 인원은 1~250명입니다.")
         require(mode in {"random", "balance"}, "편성 방식을 확인하세요.")
         require(mode != "balance" or count == 2, "맞밸 편성은 2팀에서 사용할 수 있습니다.")
+        require(all(t < count for t in self.locks.values()), "사라질 팀의 고정을 먼저 해제하세요.")
+        capacity = size or max(1, ceil(len(self.participants) / count))
+        require(
+            all(list(self.locks.values()).count(t) <= capacity for t in range(count)),
+            "팀당 인원보다 고정된 참가자가 많습니다. 고정을 해제하거나 인원을 늘리세요.",
+        )
+        if mode == "balance":
+            require(
+                all(
+                    a not in self.locks or b not in self.locks or self.locks[a] != self.locks[b]
+                    for a, b in self.pairs
+                ),
+                "맞밸과 팀 고정 조건이 충돌합니다.",
+            )
         previous_count = self.count
         self.count, self.size, self.mode, self.uneven = count, size, mode, uneven
         self.locks = {u: t for u, t in self.locks.items() if t < count}
@@ -175,9 +194,69 @@ class Formation:
         candidate.teams[b].remove(users[1])
         candidate.teams[a].append(users[1])
         candidate.teams[b].append(users[0])
-        check_teams(candidate)
+        self.check_layout(candidate)
         self.teams = candidate.teams
         self.changed(clear=False)
+
+    @property
+    def unassigned(self):
+        assigned = {u for team in self.teams for u in team}
+        return [u for u in self.participants if u not in assigned]
+
+    def check_layout(self, candidate):
+        flat = [u for team in candidate.teams for u in team]
+        require(len(candidate.teams) == self.count, "팀 개수가 변경되었습니다.")
+        require(
+            len(flat) == len(set(flat)) and set(flat) <= set(self.participants),
+            "중복 또는 잘못된 참가자입니다.",
+        )
+        capacities = team_capacities(
+            self.count, self.effective_size, len(self.participants), uneven=self.uneven
+        )
+        require(
+            all(len(team) <= cap for team, cap in zip(candidate.teams, capacities)),
+            "대상 팀의 정원이 부족합니다.",
+        )
+        for user, team in candidate.locks.items():
+            require(0 <= team < self.count and user in candidate.teams[team], "팀 고정을 먼저 해제하세요.")
+        if self.mode == "balance":
+            validate_pairs(self.pairs, self.participants)
+            for pair in self.pairs:
+                positions = [n for n, team in enumerate(candidate.teams) for u in pair if u in team]
+                require(len(positions) == len(set(positions)), "이 배치는 맞밸 조건과 충돌합니다.")
+        if set(flat) == set(self.participants):
+            check_teams(candidate)
+
+    def assign(self, users, team):
+        users = list(map(str, users))
+        require(
+            users and len(users) == len(set(users)) and set(users) <= set(self.participants),
+            "배치할 참가자를 선택하세요.",
+        )
+        require(team is None or type(team) is int and 0 <= team < self.count, "대상 팀을 확인하세요.")
+        candidate = self.as_party()
+        if not candidate.teams:
+            candidate.teams = [[] for _ in range(self.count)]
+        candidate.teams = [[u for u in group if u not in users] for group in candidate.teams]
+        if team is not None:
+            candidate.teams[team].extend(users)
+        self.check_layout(candidate)
+        self.teams = candidate.teams
+        self.changed(clear=False)
+
+    def set_locks(self, users, *, locked=True):
+        require(users and set(users) <= set(self.participants), "고정할 참가자를 선택하세요.")
+        candidate = self.as_party()
+        for user in users:
+            if locked:
+                team = next((n for n, group in enumerate(candidate.teams) if user in group), None)
+                require(team is not None, "현재 팀에 배치된 참가자만 고정할 수 있습니다.")
+                candidate.locks[user] = team
+            else:
+                candidate.locks.pop(user, None)
+        self.check_layout(candidate)
+        self.locks = candidate.locks
+        self.revision += 1
 
 
 def aligned_rows(p):

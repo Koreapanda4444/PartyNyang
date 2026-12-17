@@ -178,3 +178,38 @@ class FormationTests(unittest.TestCase):
         loaded.reconcile()
         self.assertFalse(loaded.team_confirmed)
         self.assertFalse(Formation.from_party(loaded, "1").teams)
+
+    def test_manual_partial_assignment_and_atomic_capacity_failure(self):
+        d = draft(4, 1)
+        d.assign(["1", "3"], 0)
+        self.assertEqual(d.unassigned, ["2", "4"])
+        before = d.dump()
+        with self.assertRaises(RuleError):
+            d.assign(["2", "4"], 0)
+        self.assertEqual(before, d.dump())
+        d.assign(["2", "4"], 1)
+        self.assert_valid(d)
+        d.set_locks(["1", "2"])
+        before = d.dump()
+        with self.assertRaises(RuleError):
+            d.swap(["1", "2"])
+        self.assertEqual(before, d.dump())
+        for _ in range(10):
+            d.form()
+            self.assertIn("1", d.teams[0])
+            self.assertIn("2", d.teams[1])
+        d.set_locks(["1"], locked=False)
+        d.assign(["1"], None)
+        self.assertEqual(d.unassigned, ["1"])
+        with self.assertRaises(RuleError):
+            check_teams(d.as_party())
+
+    def test_pair_conflicting_locks_reject_without_clearing_result(self):
+        d = draft(4, 0)
+        d.form()
+        pair = d.teams[0].copy()
+        d.set_locks(pair)
+        before = d.dump()
+        with self.assertRaises(RuleError):
+            d.add_pair(pair)
+        self.assertEqual(d.dump(), before)
