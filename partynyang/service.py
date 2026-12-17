@@ -13,6 +13,7 @@ from .domain import (
     check_teams,
     default_settings,
     default_voice_map,
+    has_confirmed_teams,
     require,
     reroll_teams,
     validate_pairs,
@@ -231,8 +232,7 @@ class Service(TeamStore):
             )
             self.assign_mention(c, p, actor, automatic=True)
             p.voice_defaults = default_voice_map(s)
-            p.voice = dict(p.voice_defaults)
-            p.team_count = max([2] + [int(k) + 1 for k in p.voice if k.isdecimal()])
+            p.voice = default_voice_map(s, p.team_count)
             p.reconcile()
             if s["auto_close_minutes"]:
                 p.closes_at = now + s["auto_close_minutes"] * 60
@@ -252,6 +252,8 @@ class Service(TeamStore):
                 )
                 if key == "mention_role":
                     self.assign_mention(c, p, actor, value)
+                elif key == "voice":
+                    p.voice.update(value)
                 else:
                     setattr(p, key, value)
             if immediate_start:
@@ -518,6 +520,10 @@ class Service(TeamStore):
 
     def _team_apply(self, c, p, actor, a, s, now):
         """Save a private preview atomically, without changing recruitment membership."""
+        changed = p.teams != a["teams"] or p.targets != a["targets"] or p.groups != a["pairs"]
+        if changed:
+            p.ready_active, p.ready = False, []
+            p.ready_round += 1
         p.targets = list(a["targets"])
         p.groups = [list(pair) for pair in a["pairs"]]
         validate_pairs(p.groups, p.targets)
@@ -676,6 +682,7 @@ class Service(TeamStore):
         p.ready_round += 1
 
     def _ready(self, c, p, actor, a, s, now):
+        require("round_id" not in a or has_confirmed_teams(p), "편성이 변경되었습니다. 다시 확정하세요.")
         require(
             a.get("round_id", p.ready_round) == p.ready_round,
             "새 준비 확인이 시작되었습니다. 최신 버튼을 사용하세요.",
@@ -914,6 +921,8 @@ class Service(TeamStore):
                 if p.phase != "deleted":
                     p.dirty = True
                     c.execute(update(parties).where(parties.c.id == p.id).values(data=p.dump()))
+                self.queue_result(c, "p:" + p.id, p)
+            self.restore_formations(c)
 
     def _voice_clear(self, c, p, actor, a, s, now):
         p.voice = {}
@@ -943,6 +952,7 @@ class Service(TeamStore):
                 if not p.active:
                     continue
                 p.voice = {k: v for k, v in p.voice.items() if v != channel_id}
+                p.voice_defaults = {k: v for k, v in p.voice_defaults.items() if v != channel_id}
                 if p.reminder_channel == channel_id:
                     p.reminder_channel = None
                 if p.channel_id == channel_id:

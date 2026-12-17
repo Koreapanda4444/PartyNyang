@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import discord
 
 from partynyang.domain import Actor, RuleError
+from partynyang.formation import Formation
 from partynyang.formation_menu import (
     confirm_formation,
     formation_screen,
@@ -332,3 +333,78 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.i.user.guild_permissions.administrator = True
         await channels_menu(self.i, "default_voice", "24", 1)
         self.assert_components_valid(session(self.i).view)
+
+    async def test_publish_crash_recovers_message_after_restart_without_duplicate(self):
+        from unittest.mock import patch
+
+        from partynyang.team_results import ResultPresenter
+
+        service = self.i.client.service
+        d, _ = service.open_formation(Actor("1", "1"))
+        d.set_members(["1", "2", "3", "4"])
+        d.form()
+        await formation_screen(self.i, d, "result")
+        original = service.result_state
+
+        def fail_record(key, **values):
+            if values.get("message_id"):
+                raise RuntimeError("database unavailable after send")
+            return original(key, **values)
+
+        with patch.object(service, "result_state", side_effect=fail_record):
+            with self.assertRaises(RuntimeError):
+                await confirm_formation(self.i, d)
+        self.assertEqual(len(self.i.client.public_sends), 1)
+        key = "s:" + d.id
+        self.assertIsNotNone(service.result(key)["sending_at"])
+        service.restore()
+        await ResultPresenter(self.i.client).sync(key, channel=self.i.channel)
+        self.assertEqual(len(self.i.client.public_sends), 1)
+        self.assertIsNotNone(service.result(key)["message_id"])
+        self.assertFalse(service.result(key)["pending"])
+
+    async def test_public_buttons_restore_and_block_other_owner(self):
+        import re
+
+        from partynyang.team_results import ResultButton
+
+        service = self.i.client.service
+        d, _ = service.open_formation(Actor("1", "1"))
+        d.set_members(["1", "2", "3", "4"])
+        d.form()
+        await formation_screen(self.i, d, "result")
+        await confirm_formation(self.i, d)
+        data = service.result("s:" + d.id)
+        message = self.i.client.messages[int(data["message_id"])]
+        identifier = f"pn:result:s:{d.id}:manage:0"
+        restored = await ResultButton.from_custom_id(
+            self.i, None, re.fullmatch(ResultButton.__discord_ui_compiled_template__, identifier)
+        )
+        j = Interaction(self.i.client, user=2, message=message)
+        await restored.callback(j)
+        self.assertNotIn("panel", j.extras)
+        k = Interaction(self.i.client, message=message)
+        await restored.callback(k)
+        self.assertEqual(session(k).formation.id, d.id)
+        self.assertEqual(len(self.i.client.public_sends), 1)
+
+    async def test_readiness_changes_do_not_block_recruitment_voice_operations(self):
+        from partynyang.formation_voice import authorize_voice
+
+        service = self.i.client.service
+        owner = Actor("1", "1")
+        p = service.create(owner, "1000", "게임", "내전", 4)
+        for user in ["2", "3", "4"]:
+            p = service.execute(p.id, owner, "add", user=user)
+        d = Formation.from_party(p, "1")
+        d.form()
+        await formation_screen(self.i, d, "result")
+        await confirm_formation(self.i, d)
+        p = service.execute(p.id, owner, "ready_start")
+        p = service.execute(p.id, Actor("2", "1"), "ready")
+        latest = await authorize_voice(self.i, d)
+        self.assertEqual(latest.revision, d.party_revision)
+        self.assertTrue(d.confirmed)
+        p = service.execute(p.id, owner, "remove", user="4")
+        with self.assertRaises(RuleError):
+            await authorize_voice(self.i, d)

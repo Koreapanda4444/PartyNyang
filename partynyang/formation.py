@@ -22,6 +22,7 @@ class Formation:
     team_names: list[str] = field(default_factory=list)
     party_id: str | None = None
     party_revision: int | None = None
+    party_basis: dict = field(default_factory=dict)
     voice_source: str | None = None
     voice_members: list[str] = field(default_factory=list)
     voice: dict[str, str] = field(default_factory=dict)
@@ -68,14 +69,38 @@ class Formation:
             team_names=p.team_names.copy(),
             party_id=p.id,
             party_revision=p.revision,
+            party_basis=cls.basis(p),
             voice=dict(p.voice),
             voice_defaults=dict(p.voice_defaults),
             confirmed=p.team_confirmed,
+            ready_active=p.ready_active,
+            ready=list(p.ready),
+            ready_round=p.ready_round,
         )
         if pairs != p.groups or p.team_stale:
             result.teams = []
             result.confirmed = False
         return result
+
+    @staticmethod
+    def basis(p):
+        return {
+            key: deepcopy(getattr(p, key))
+            for key in (
+                "participants",
+                "targets",
+                "groups",
+                "teams",
+                "locks",
+                "team_names",
+                "team_size",
+                "team_mode",
+                "team_uneven",
+                "team_confirmed",
+                "team_stale",
+                "team_count",
+            )
+        }
 
     @property
     def effective_size(self):
@@ -155,7 +180,7 @@ class Formation:
         defaults = ["BLUE TEAM", "RED TEAM"] if self.count == 2 else [f"{i + 1}팀" for i in range(self.count)]
         names = [self.team_names[n] if n < len(self.team_names) else name for n, name in enumerate(defaults)]
         return Party(
-            id=self.party_id or "standalone",
+            id=self.party_id or self.id or "standalone",
             guild_id=self.guild_id,
             channel_id="",
             leader=self.owner,
@@ -218,9 +243,11 @@ class Formation:
         capacities = team_capacities(
             self.count, self.effective_size, len(self.participants), uneven=self.uneven
         )
+        base, extra = divmod(len(self.participants), self.count)
         require(
-            all(len(team) <= cap for team, cap in zip(candidate.teams, capacities)),
-            "대상 팀의 정원이 부족합니다.",
+            all(len(team) <= max(capacities) for team in candidate.teams)
+            and sum(len(team) > base for team in candidate.teams) <= extra,
+            "대상 팀의 정원이 부족하거나 팀별 인원 균형을 맞출 수 없습니다.",
         )
         for user, team in candidate.locks.items():
             require(0 <= team < self.count and user in candidate.teams[team], "팀 고정을 먼저 해제하세요.")

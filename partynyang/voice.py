@@ -257,6 +257,10 @@ async def move_members(i, p, *, target, approved_sources=None):
             service.authorize(fresh, actor(i), "voice", settings)
             require(fresh.active and user in fresh.participants, "모집 상태 또는 참가자가 변경되었습니다.")
             require(
+                not settings["voice_channels"] or latest.voice[key] in settings["voice_channels"],
+                "서버에서 허용하지 않은 통화방입니다.",
+            )
+            require(
                 fresh.voice.get(key) == latest.voice.get(key),
                 "대상 통화방이 변경되었습니다. 다시 실행하세요.",
             )

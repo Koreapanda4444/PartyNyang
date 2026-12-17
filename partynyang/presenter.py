@@ -68,6 +68,7 @@ class Presenter:
             p.ended_at = self.service.clock()
             p.waiting = []
             c.execute(update(parties).where(parties.c.id == p.id).values(data=p.dump()))
+            self.service.queue_result(c, "p:" + p.id, p)
             c.execute(delete(outbox).where(outbox.c.party_id == p.id, outbox.c.state == "pending"))
 
     async def refresh(self, party_id):

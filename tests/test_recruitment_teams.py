@@ -186,7 +186,8 @@ class SessionStorageTests(unittest.TestCase):
         self.assertEqual(d.voice["2"], "103")
         self.service.save_formation(self.actor, d)
         p = self.service.create(admin, "200", "게임", "모집", 10, allow_shared_voice=True)
-        self.assertEqual(p.voice["2"], "103")
+        self.assertEqual(p.voice_defaults["2"], "103")
+        self.assertEqual(p.team_count, 2)
         self.service.configure(admin, dict(default_voice="110", default_team_voice={"0": "111", "1": "112"}))
         self.assertEqual(self.service.get(p.id).voice["common"], "100")
         self.assertEqual(self.service.get_formation(d.id).voice["common"], "100")
@@ -216,3 +217,110 @@ class SessionStorageTests(unittest.TestCase):
             self.service.formation_ready(participant, d.id, "old", 1)
         with self.assertRaises(RuleError):
             self.service.formation_ready(Actor("99", "1"), d.id, "outsider", 2)
+
+    def test_sqlite_upgrade_preserves_existing_recruitment_json(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from alembic import command
+        from alembic.config import Config
+        from sqlalchemy import insert, select
+
+        from partynyang.db import parties
+        from partynyang.domain import Party
+
+        root = Path(__file__).resolve().parent.parent
+        with TemporaryDirectory() as directory:
+            db = Database(f"sqlite:///{Path(directory) / 'legacy.sqlite3'}")
+            try:
+                config = Config(str(root / "alembic.ini"))
+                config.set_main_option("script_location", str(root / "migrations"))
+                config.attributes["database_url"] = db.url
+                command.upgrade(config, "0003")
+                legacy = Party("legacy", "1", "100", "90", "게임", "모집", 10).dump()
+                for key in ["team_count", "voice_defaults", "ready_round"]:
+                    legacy.pop(key)
+                legacy["voice"] = {"common": "1001"}
+                with db.transaction() as c:
+                    c.execute(insert(parties).values(id="legacy", guild_id="1", data=legacy))
+                db.migrate()
+                with db.engine.connect() as c:
+                    self.assertEqual(c.execute(select(parties.c.data)).scalar_one(), legacy)
+                service = Service(db)
+                self.assertEqual(service.get("legacy").voice, {"common": "1001"})
+                service.open_formation(self.actor)
+                service.restore()
+                self.assertEqual(service.get("legacy").participants, [])
+            finally:
+                db.engine.dispose()
+
+    def test_concurrent_session_save_rejects_one_writer(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            db = Database(f"sqlite:///{Path(directory) / 'concurrent.sqlite3'}")
+            try:
+                db.migrate()
+                service = Service(db)
+                d, _ = service.open_formation(self.actor)
+                candidates = [Formation.load(d.dump()), Formation.load(d.dump())]
+                for n, candidate in enumerate(candidates):
+                    candidate.set_members([str(n + 1), str(n + 3)])
+
+                def save(candidate):
+                    try:
+                        service.save_formation(self.actor, candidate)
+                        return True
+                    except RuleError:
+                        return False
+
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    self.assertCountEqual(list(executor.map(save, candidates)), [True, False])
+                self.assertEqual(service.get_formation(d.id).stored_revision, 1)
+            finally:
+                db.engine.dispose()
+
+    def test_bump_and_reminder_keep_published_team_metadata(self):
+        clock = [1800000000]
+        self.service.clock = lambda: clock[0]
+        p = self.service.create(self.actor, "200", "게임", "모집", 10)
+        p = self.service.execute(p.id, self.actor, "add", user="91")
+        d = Formation.from_party(p, self.actor.id)
+        d.form()
+        values = d.as_party()
+        p = self.service.execute(
+            p.id,
+            self.actor,
+            "team_apply",
+            targets=values.targets,
+            pairs=values.groups,
+            teams=values.teams,
+            size=values.team_size,
+            mode=values.team_mode,
+            uneven=values.team_uneven,
+            locks=values.locks,
+            names=values.team_names,
+            result_channel="200",
+        )
+        self.service.message_state(p.id, message_id="300")
+        original = self.service.result("p:" + p.id)
+        queued = self.service.request_bump(p.id, self.actor, request_id="bump-once")
+        self.assertEqual(
+            self.service.request_bump(p.id, self.actor, request_id="bump-once").bump_job, queued.bump_job
+        )
+        token = queued.bump_job["token"]
+        self.service.update_bump(p.id, token, state="posted", new_message_id="301")
+        self.service.adopt_bump(p.id, token)
+        self.service.clear_bump(p.id, token)
+        self.assertEqual(self.service.get(p.id).message_id, "301")
+        self.assertEqual(self.service.get(p.id).teams, p.teams)
+        self.assertEqual(self.service.result("p:" + p.id)["snapshot"]["teams"], original["snapshot"]["teams"])
+        self.service.execute(
+            p.id, self.actor, "reminder", reminder_enabled=True, reminder_mode="bump", reminder_minutes=5
+        )
+        clock[0] += 301
+        self.service.tick()
+        self.assertIsNotNone(self.service.request_bump(p.id, automatic=True))
+        self.assertEqual(self.service.result("p:" + p.id)["snapshot"]["teams"], p.teams)

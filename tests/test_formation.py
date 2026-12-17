@@ -230,3 +230,16 @@ class FormationTests(unittest.TestCase):
             with self.assertRaises(RuleError):
                 d.rename(0, name)
             self.assertEqual(d.dump(), before)
+
+    def test_uneven_vacancy_move_and_larger_red_team_lock(self):
+        d = draft(9, 0)
+        d.assign(["1", "2", "3", "4"], 0)
+        d.assign(["5", "6", "7", "8", "9"], 1)
+        self.assert_valid(d)
+        d.assign(["5"], 0)
+        self.assertEqual(list(map(len, d.teams)), [5, 4])
+        d.assign(["5"], 1)
+        d.set_locks(["5", "6", "7", "8", "9"])
+        d.form()
+        self.assertEqual(list(map(len, d.teams)), [4, 5])
+        self.assert_valid(d)

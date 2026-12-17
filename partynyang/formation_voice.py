@@ -5,7 +5,7 @@ import asyncio
 import discord
 
 from .domain import VoiceConflict, check_teams, default_voice_map, require
-from .formation_session import persist, validate_live
+from .formation_session import persist, rebase_party, validate_live
 from .interactions import actor, perform, reply
 from .messages import voice_text
 from .panels import acknowledge, screen
@@ -21,7 +21,7 @@ async def authorize_voice(i, d, *, teams=True):
         require(d.confirmed, "팀을 확정한 뒤 팀별 이동을 사용하세요.")
         check_teams(d.as_party())
     if d.party_id:
-        p = await asyncio.to_thread(i.client.service.get, d.party_id, d.guild_id)
+        p = await rebase_party(i, d)
         s = await asyncio.to_thread(i.client.service.settings, d.guild_id)
         i.client.service.authorize(p, actor(i), "voice", s)
         require(p.active, "종료된 모집입니다.")
@@ -63,6 +63,7 @@ async def save_voice(i, d, team, channel_id, *, shared=False):
             allow_shared=shared,
         )
         d.party_revision = p.revision
+        d.party_basis = d.basis(p)
         d.voice = dict(p.voice)
     else:
         if channel_id and not shared:
@@ -232,6 +233,7 @@ async def create_channels(i, d):
                     await save_voice(i, d, key, d.voice[key])
             continue
         try:
+            await authorize_voice(i, d)
             channel = await i.guild.create_voice_channel(
                 name=f"파티냥 · {name}"[:100],
                 category=category,
@@ -273,6 +275,11 @@ async def move_formation(i, d, *, target, approved_sources=None):
                 "참가자·팀 또는 통화방 설정이 변경되었습니다. 다시 실행하세요.",
             )
             require(i.user.guild_permissions.move_members, "진행자의 멤버 이동 권한이 변경되었습니다.")
+            settings = await asyncio.to_thread(i.client.service.settings, d.guild_id)
+            require(
+                not settings["voice_channels"] or d.voice[key] in settings["voice_channels"],
+                "서버에서 허용하지 않은 통화방입니다.",
+            )
 
         return await transfer_members(
             i, d.as_party(), target=target, validate=validate, approved_sources=approved_sources

@@ -6,7 +6,7 @@ from math import ceil
 import discord
 
 from .components import safe
-from .domain import require
+from .domain import Party, RuleError, require
 from .formation_session import persist, validate_live
 from .interactions import actor, perform
 from .messages import voice_text
@@ -21,7 +21,14 @@ async def match_controls(i, view, d, page):
     from .voice import request_movement
 
     p = d.as_party()
-    pages = max(1, ceil(d.count / 4))
+    if not d.confirmed and (d.party_id or d.id):
+        key = "p:" + d.party_id if d.party_id else "s:" + d.id
+        try:
+            published = await asyncio.to_thread(i.client.service.result, key, d.guild_id)
+            p = Party.load(published["snapshot"])
+        except RuleError:
+            pass
+    pages = max(1, ceil(len(p.teams) / 4))
     page = min(max(0, page), pages - 1)
     if d.party_id:
         current = await asyncio.to_thread(i.client.service.get, d.party_id, d.guild_id)
@@ -49,6 +56,7 @@ async def match_controls(i, view, d, page):
                 expected_revision=d.party_revision,
             )
             d.party_revision = saved.revision
+            d.party_basis = d.basis(saved)
             d.ready_active, d.ready, d.ready_round = saved.ready_active, saved.ready, saved.ready_round
         else:
             d.ready_active, d.ready = not d.ready_active, []
@@ -87,12 +95,14 @@ async def match_controls(i, view, d, page):
     view.button("편성 결과", lambda j: formation_screen(j, d, "result"))
     pager(view, page, pages, lambda j, n: formation_screen(j, d, "match", n))
     body = (
-        "## 현재 확정 팀\n" if d.confirmed else "## 재확정 필요\n팀 변경은 결과 탭에서 확인 후 확정하세요.\n"
+        "## 현재 확정 팀\n"
+        if d.confirmed
+        else "## 마지막 확정 팀 · 재확정 필요\n팀 변경은 결과 탭에서 확인 후 확정하세요.\n"
     )
     body += "\n\n".join(
         f"**{safe(p.team_names[n])}** · {len(team)}명\n{people_text(team[:20])}"
         + (f" 외 {len(team) - 20}명 · 전체 명단은 결과 탭" if len(team) > 20 else "")
-        for n, team in enumerate(d.teams)
+        for n, team in enumerate(p.teams)
         if page * 4 <= n < (page + 1) * 4
     )
     body += "\n\n## 통화방\n" + voice_text(p, guild=i.guild, assigned_only=True)

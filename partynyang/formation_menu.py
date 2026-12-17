@@ -8,7 +8,7 @@ import discord
 from .components import clipped, safe
 from .domain import RuleError, check_teams, require
 from .formation import Formation, aligned_rows
-from .formation_session import persist
+from .formation_session import persist, rebase_party
 from .interactions import actor, perform, reply
 from .panels import acknowledge, screen, session
 from .ui import Form, Menu
@@ -32,8 +32,14 @@ def people_text(users):
     return " · ".join(f"<@{u}>" for u in users) or "없음"
 
 
-async def open_formation(i, *, party=None, session_id=None, new=False):
+async def open_formation(i, *, party=None, session_id=None, new=False, expected=None):
     await acknowledge(i)
+    restored = None
+    if session_id:
+        restored = await asyncio.to_thread(i.client.service.get_formation, session_id, str(i.guild_id))
+        require(
+            restored.active and restored.owner == str(i.user.id), "종료되었거나 다른 진행자의 편성입니다."
+        )
     # A single panel owns the draft; no changes reach recruitment until confirmation.
     panel = session(i)
     if panel is None:
@@ -45,14 +51,17 @@ async def open_formation(i, *, party=None, session_id=None, new=False):
     party_id = party.id if party else None
     created = False
     if party is None:
-        if session_id:
-            draft = await asyncio.to_thread(i.client.service.get_formation, session_id, str(i.guild_id))
-            require(draft.active and draft.owner == str(i.user.id), "종료되었거나 다른 진행자의 편성입니다.")
+        if restored:
+            draft = restored
         else:
-            draft, created = await asyncio.to_thread(i.client.service.open_formation, actor(i), new=new)
+            draft, created = await asyncio.to_thread(
+                i.client.service.open_formation, actor(i), new=new, expected=expected
+            )
         panel.formation = draft
         panel.notice = "새 편성을 시작했습니다." if created else "진행 중인 편성을 이어갑니다."
-    if party is not None and (draft is None or draft.party_id != party_id):
+    if party is not None and (
+        draft is None or draft.party_id != party_id or draft.party_basis != Formation.basis(party)
+    ):
         draft = (
             Formation.from_party(party, str(i.user.id))
             if party
@@ -119,6 +128,7 @@ async def formation_screen(i, draft, tab="members", page=0, editing=None, first=
         str(i.user.id) == draft.owner and str(i.guild_id) == draft.guild_id,
         "이 세션의 진행자만 변경할 수 있습니다.",
     )
+    await rebase_party(i, draft)
     await persist(i, draft)
     view = Menu(i, draft.party_id)
 
@@ -284,6 +294,7 @@ async def recruitment_screen(i, d, page=0):
                 users.append(user)
         if d.party_id:
             d.party_revision = p.revision
+            d.party_basis = Formation.basis(p)
             d.set_members(users)
             # A same-roster refresh must also invalidate a preview after other recruitment edits.
             d.changed()
@@ -316,7 +327,9 @@ async def settings_controls(i, view, d):
 
         async def fresh(j):
             await confirm_task(
-                j, "현재 편성을 종료하고 새 편성을 시작할까요?", lambda k: open_formation(k, new=True)
+                j,
+                "현재 편성을 종료하고 새 편성을 시작할까요?",
+                lambda k: open_formation(k, new=True, expected=(d.id, d.stored_revision)),
             )
 
         async def finish(j):
@@ -458,9 +471,11 @@ async def pair_controls(i, view, d, page, editing, first):
 
 async def generate(i, d, *, mode=None):
     await acknowledge(i)
-    if mode and mode != d.mode:
-        d.configure(d.count, d.size, mode, d.uneven)
-    repeated = d.form()
+    candidate = Formation.load(d.dump())
+    if mode and mode != candidate.mode:
+        candidate.configure(candidate.count, candidate.size, mode, candidate.uneven)
+    repeated = candidate.form()
+    d.__dict__.update(candidate.__dict__)
     session(i).notice = (
         "조건을 만족하는 다른 조합을 찾지 못했습니다. 팀 방향은 무작위입니다."
         if repeated
@@ -514,6 +529,7 @@ def result_embed(p, page=0):
 async def confirm_formation(i, d):
     await acknowledge(i)
     require(not d.confirmed, "이미 확정했습니다. 결과를 변경한 뒤 다시 확정할 수 있습니다.")
+    await rebase_party(i, d)
     p = d.as_party()
     check_teams(p)
     perms = i.channel.permissions_for(i.guild.me)
@@ -538,12 +554,19 @@ async def confirm_formation(i, d):
             result_channel=str(i.channel_id),
         )
         d.party_revision = saved.revision
+        d.party_basis = Formation.basis(saved)
+        d.ready_active, d.ready, d.ready_round = saved.ready_active, saved.ready, saved.ready_round
         d.voice = dict(saved.voice)
     d.confirmed = True
     if not d.party_id:
-        await asyncio.to_thread(
-            i.client.service.save_formation, actor(i), d, publish_channel=str(i.channel_id)
-        )
+        try:
+            await asyncio.to_thread(
+                i.client.service.save_formation, actor(i), d, publish_channel=str(i.channel_id)
+            )
+        except Exception:
+            current = await asyncio.to_thread(i.client.service.get_formation, d.id, d.guild_id)
+            d.__dict__.update(current.__dict__)
+            raise
     from .team_results import results_for
 
     key = ("p:" + d.party_id) if d.party_id else ("s:" + d.id)

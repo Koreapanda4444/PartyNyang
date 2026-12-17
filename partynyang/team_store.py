@@ -6,7 +6,7 @@ from copy import deepcopy
 from sqlalchemy import insert, select, update
 
 from .db import receipts, team_results, team_sessions
-from .domain import default_voice_map, has_confirmed_teams, require
+from .domain import RuleError, check_teams, default_voice_map, has_confirmed_teams, require, validate_pairs
 from .formation import Formation
 
 
@@ -32,7 +32,7 @@ class TeamStore:
                 query = query.where(team_sessions.c.active.is_(True))
             return [Formation.load(data) for data in c.execute(query).scalars()]
 
-    def open_formation(self, actor, *, new=False):
+    def open_formation(self, actor, *, new=False, expected=None):
         with self.db.transaction() as c:
             data = c.execute(
                 select(team_sessions.c.data).where(
@@ -45,6 +45,10 @@ class TeamStore:
                 d = Formation.load(data)
                 if not new:
                     return d, False
+                require(
+                    expected is None or expected == (d.id, d.stored_revision),
+                    "편성이 변경되었습니다. 최신 편성을 확인한 뒤 새로 시작하세요.",
+                )
                 d.active, d.ended_at = False, self.clock()
                 d.stored_revision += 1
                 self.write_formation(c, d)
@@ -75,6 +79,8 @@ class TeamStore:
 
     def save_formation(self, actor, draft, *, publish_channel=None):
         require(draft.party_id is None and draft.id, "독립 편성만 저장할 수 있습니다.")
+        incoming = draft
+        draft = Formation.load(draft.dump())
         with self.db.transaction() as c:
             current = self.get_formation(draft.id, actor.guild_id, c)
             require(current.owner == actor.id == draft.owner, "편성 진행자만 변경할 수 있습니다.")
@@ -86,6 +92,7 @@ class TeamStore:
             require(draft.guild_id == current.guild_id and draft.active, "편성 정보가 변경되었습니다.")
             if current.ready_round == draft.ready_round:
                 draft.ready = list(current.ready)
+            self.validate_formation(draft)
             draft.stored_revision += 1
             self.write_formation(c, draft)
             if publish_channel:
@@ -98,7 +105,68 @@ class TeamStore:
                     active=True,
                     valid=True,
                 )
-        return draft
+        incoming.__dict__.update(draft.__dict__)
+        return incoming
+
+    def validate_formation(self, d):
+        require(2 <= d.count <= 25 and d.mode in {"random", "balance"}, "팀 설정을 확인하세요.")
+        require(d.size is None or type(d.size) is int and 1 <= d.size <= 250, "팀당 인원을 확인하세요.")
+        require(d.mode != "balance" or d.count == 2, "맞밸 편성은 2팀에서 사용할 수 있습니다.")
+        require(
+            len(d.participants) <= 500
+            and len(d.participants) == len(set(d.participants))
+            and all(isinstance(u, str) and u.isdecimal() for u in d.participants),
+            "참가자 명단을 확인하세요.",
+        )
+        validate_pairs(d.pairs, d.participants)
+        require(
+            all(u in d.participants and type(t) is int and 0 <= t < d.count for u, t in d.locks.items()),
+            "팀 고정 조건을 확인하세요.",
+        )
+        if d.mode == "balance":
+            require(
+                all(a not in d.locks or b not in d.locks or d.locks[a] != d.locks[b] for a, b in d.pairs),
+                "맞밸과 팀 고정 조건이 충돌합니다.",
+            )
+        require(
+            len(d.team_names) <= d.count
+            and all(
+                isinstance(name, str)
+                and 0 < len(name.strip()) <= 50
+                and "\n" not in name
+                and "\r" not in name
+                for name in d.team_names
+            ),
+            "팀 이름을 확인하세요.",
+        )
+        require(
+            all(
+                (k == "common" or k.isdecimal() and str(int(k)) == k and int(k) < d.count)
+                and isinstance(v, str)
+                and v.isdecimal()
+                for k, v in d.voice.items()
+            ),
+            "통화방 설정을 확인하세요.",
+        )
+        if d.teams:
+            d.check_layout(d.as_party())
+        if d.confirmed:
+            check_teams(d.as_party())
+
+    def restore_formations(self, c):
+        for data in c.execute(select(team_sessions.c.data)).scalars().all():
+            d = Formation.load(data)
+            if d.confirmed:
+                try:
+                    self.validate_formation(d)
+                except RuleError:
+                    d.confirmed = False
+                    d.stored_revision += 1
+            self.write_formation(c, d)
+
+        for key, data in c.execute(select(team_results.c.id, team_results.c.data)).all():
+            data["pending"] = True
+            c.execute(update(team_results).where(team_results.c.id == key).values(data=data))
 
     def result(self, key, guild_id=None, conn=None):
         if conn is None:
@@ -215,8 +283,10 @@ class TeamStore:
             for data in rows:
                 d = Formation.load(data)
                 voice = {k: v for k, v in d.voice.items() if v != str(channel_id)}
-                if voice != d.voice:
+                defaults = {k: v for k, v in d.voice_defaults.items() if v != str(channel_id)}
+                if voice != d.voice or defaults != d.voice_defaults:
                     d.voice = voice
+                    d.voice_defaults = defaults
                     d.stored_revision += 1
                     self.write_formation(c, d)
 

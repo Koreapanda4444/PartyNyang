@@ -150,3 +150,27 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("실패 1명", result)
         self.i.guild.get_member(1).move_to.assert_not_called()
+
+    async def test_repeated_team_distribution_and_gather_preserve_configuration(self):
+        from copy import deepcopy
+
+        from partynyang.formation_voice import gather_lobby
+
+        await create_channels(self.i, self.d)
+        lobby = voice_channel(200, self.i.guild)
+        self.i.guild.channels_map[200] = lobby
+        await save_voice(self.i, self.d, "common", "200")
+        before = deepcopy((self.d.participants, self.d.pairs, self.d.teams, self.d.voice))
+        for user in self.d.participants:
+            member = self.i.guild.get_member(int(user))
+            member.voice = SimpleNamespace(channel=lobby)
+
+            async def moved(channel, *, reason, member=member):
+                member.voice = SimpleNamespace(channel=channel)
+
+            member.move_to.side_effect = moved
+        for _ in range(3):
+            self.assertIn("이동 4명", await move_teams(self.i, self.d))
+            self.assertIn("이동 4명", await gather_lobby(self.i, self.d))
+        self.assertEqual((self.d.participants, self.d.pairs, self.d.teams, self.d.voice), before)
+        self.assertTrue(self.d.confirmed)

@@ -34,3 +34,18 @@ async def validate_live(i, d):
         require(
             current.stored_revision == d.stored_revision, "편성이 변경되었습니다. /팀편성으로 다시 여세요."
         )
+
+
+async def rebase_party(i, d):
+    if not d.party_id:
+        return
+    p = await asyncio.to_thread(i.client.service.get, d.party_id, d.guild_id)
+    require(p.active, "종료된 모집입니다.")
+    if p.revision != d.party_revision:
+        require(
+            d.party_basis == d.basis(p),
+            "모집 참가자나 편성이 변경되었습니다. 모집 관리에서 편성을 다시 여세요.",
+        )
+        d.party_revision = p.revision
+        d.voice, d.voice_defaults = dict(p.voice), dict(p.voice_defaults)
+    return p

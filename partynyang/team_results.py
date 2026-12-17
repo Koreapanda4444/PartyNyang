@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import re
+import uuid
 from datetime import UTC, datetime
 
 import discord
@@ -82,6 +82,10 @@ class ResultButton(
                 return
             require(data["active"], "종료된 편성입니다.")
             if self.action == "ready":
+                require(
+                    data["valid"] and data["ready_active"] and data["ready_round"] == self.page,
+                    "준비 확인이 변경되었습니다. 최신 버튼을 사용하세요.",
+                )
                 if self.key.startswith("s:"):
                     await asyncio.to_thread(
                         service.formation_ready, actor(i), self.key[2:], str(i.id), self.page
@@ -115,7 +119,7 @@ class ResultPresenter:
             data = await asyncio.to_thread(self.service.result, key)
             if not data["pending"]:
                 return
-            if channel is None:
+            if channel is None or str(channel.id) != data["channel_id"]:
                 channel = await self.bot.presenter.channel(data["channel_id"], data["snapshot"]["guild_id"])
             payload = result_payload(key, data)
             if data["message_id"]:
@@ -148,11 +152,13 @@ class ResultPresenter:
             if message is None:
                 if data["sending_at"] is None:
                     data = await asyncio.to_thread(
-                        self.service.result_state, key, sending_at=self.service.clock()
+                        self.service.result_state,
+                        key,
+                        sending_at=self.service.clock(),
+                        sending_nonce=uuid.uuid4().hex[:24],
                     )
-                nonce = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big") >> 1
                 try:
-                    message = await channel.send(**payload, nonce=nonce, enforce_nonce=True)
+                    message = await channel.send(**payload, nonce=data["sending_nonce"], enforce_nonce=True)
                 except discord.HTTPException as error:
                     if 400 <= error.status < 500:
                         await asyncio.to_thread(self.service.result_state, key, sending_at=None)
@@ -162,10 +168,11 @@ class ResultPresenter:
                 key,
                 message_id=str(message.id),
                 sending_at=None,
-                expected=data["version"],
-                pending=False,
+                pending=True,
             )
-            await message.edit(**result_payload(key, await asyncio.to_thread(self.service.result, key)))
+            latest = await asyncio.to_thread(self.service.result, key)
+            await message.edit(**result_payload(key, latest))
+            await asyncio.to_thread(self.service.result_state, key, expected=latest["version"], pending=False)
 
     async def tick(self):
         for key, data in await asyncio.to_thread(self.service.result_list, pending=True):

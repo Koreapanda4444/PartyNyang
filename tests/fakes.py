@@ -57,9 +57,12 @@ class Message:
         self.id = next(IDS)
         self.edits = []
         self.deleted = False
+        self.embeds = []
 
     async def edit(self, **payload):
         self.edits.append(payload)
+        if "embed" in payload:
+            self.embeds = [payload["embed"]]
         return self
 
     async def delete(self):
@@ -118,6 +121,7 @@ class Interaction:
                 followups=[],
                 public_sends=[],
             )
+            client.user = guild.me
             client.service = SimpleNamespace(
                 settings=Mock(return_value=default_settings()), list=Mock(return_value=[])
             )
@@ -135,10 +139,16 @@ class Interaction:
                     raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "missing")
                 return client.messages[message_id]
 
+            async def history(**kwargs):
+                for message in list(client.messages.values()):
+                    if not message.deleted:
+                        yield message
+
             client.text_channel = SimpleNamespace(
                 id=1000,
                 guild=self.guild,
                 get_partial_message=partial,
+                history=history,
                 permissions_for=Mock(return_value=permissions()),
                 send=AsyncMock(side_effect=self.public_send),
             )
@@ -155,6 +165,7 @@ class Interaction:
         self.client.public_sends.append(payload)
         message = Message()
         self.client.messages[message.id] = message
+        message.author = self.client.user
         await message.edit(**payload)
         return message
 

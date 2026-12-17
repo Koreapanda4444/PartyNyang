@@ -342,6 +342,11 @@ def form_teams(p: Party, count: int, size: int, targets: list[str], mode: str, *
         require(not any(assigned.get(v) == t for v in neighbors[u]), "맞밸 관계와 팀 고정이 충돌합니다.")
         teams[t].append(u)
         assigned[u] = t
+    base, extra = divmod(len(targets), count)
+    larger = [t for t, team in enumerate(teams) if len(team) > base]
+    require(len(larger) <= extra, "팀 고정과 불균등 편성 정원이 충돌합니다.")
+    larger += [t for t in range(count) if t not in larger][: extra - len(larger)]
+    capacities = [base + (t in larger) for t in range(count)]
     for t, team in enumerate(teams):
         require(len(team) <= capacities[t], "고정된 팀원이 팀별 정원을 초과합니다. 고정을 해제하세요.")
     pending = list(groups)
@@ -382,7 +387,8 @@ def check_teams(p: Party):
     )
     capacities = team_capacities(len(p.teams), p.team_size, len(p.targets), uneven=p.team_uneven)
     require(
-        len(set(flat)) == len(flat) and [len(t) for t in p.teams] == capacities, "팀별 인원을 확인하세요."
+        len(set(flat)) == len(flat) and sorted(map(len, p.teams)) == sorted(capacities),
+        "팀별 인원을 확인하세요.",
     )
     for u, t in p.locks.items():
         require(0 <= t < len(p.teams) and u in p.teams[t], "팀 고정 조건에 맞지 않습니다.")
