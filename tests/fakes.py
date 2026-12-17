@@ -25,6 +25,7 @@ def permissions(**overrides):
         manage_channels=True,
         administrator=False,
         mention_everyone=False,
+        read_message_history=True,
     )
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -126,9 +127,22 @@ class Interaction:
         self.client, self.guild = client, client.guild
         self.guild_id = self.guild.id
         self.user = self.guild.get_member(user)
-        self.channel = SimpleNamespace(
-            permissions_for=Mock(return_value=permissions()), send=AsyncMock(side_effect=self.public_send)
-        )
+        if not hasattr(client, "text_channel"):
+            client.messages = {}
+
+            def partial(message_id):
+                if message_id not in client.messages:
+                    raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "missing")
+                return client.messages[message_id]
+
+            client.text_channel = SimpleNamespace(
+                id=1000,
+                guild=self.guild,
+                get_partial_message=partial,
+                permissions_for=Mock(return_value=permissions()),
+                send=AsyncMock(side_effect=self.public_send),
+            )
+        self.channel = client.text_channel
         self.channel_id = 1000
         self.message = message
         self.original = message
@@ -140,6 +154,7 @@ class Interaction:
     async def public_send(self, **payload):
         self.client.public_sends.append(payload)
         message = Message()
+        self.client.messages[message.id] = message
         await message.edit(**payload)
         return message
 

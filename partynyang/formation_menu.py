@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from copy import deepcopy
 from math import ceil
 
 import discord
@@ -500,28 +499,6 @@ def result_embed(p, page=0):
     return embed
 
 
-class PublicResult(discord.ui.View):
-    def __init__(self, p, page=0):
-        super().__init__(timeout=3600)
-        self.party = deepcopy(p)
-        self.page = page
-        pages = result_pages(p)
-        if pages > 1:
-            for label, delta in [("이전", -1), ("다음", 1)]:
-                button = discord.ui.Button(label=label, disabled=not 0 <= page + delta < pages)
-
-                async def turn(i, delta=delta):
-                    target = self.page + delta
-                    await i.response.edit_message(
-                        embed=result_embed(self.party, target),
-                        view=PublicResult(self.party, target),
-                        allowed_mentions=discord.AllowedMentions.none(),
-                    )
-
-                button.callback = turn
-                self.add_item(button)
-
-
 async def confirm_formation(i, d):
     await acknowledge(i)
     require(not d.confirmed, "이미 확정했습니다. 결과를 변경한 뒤 다시 확정할 수 있습니다.")
@@ -546,21 +523,19 @@ async def confirm_formation(i, d):
             uneven=p.team_uneven,
             locks=p.locks,
             names=p.team_names,
+            result_channel=str(i.channel_id),
         )
         d.party_revision = saved.revision
         d.voice = dict(saved.voice)
-    p.team_confirmed = True
-    payload = dict(
-        embed=result_embed(p), view=PublicResult(p), allowed_mentions=discord.AllowedMentions.none()
-    )
-    if d.public_message:
-        try:
-            await d.public_message.edit(**payload)
-        except discord.NotFound:
-            d.public_message = await i.channel.send(**payload)
-    else:
-        d.public_message = await i.channel.send(**payload)
     d.confirmed = True
+    if not d.party_id:
+        await asyncio.to_thread(
+            i.client.service.save_formation, actor(i), d, publish_channel=str(i.channel_id)
+        )
+    from .team_results import results_for
+
+    key = ("p:" + d.party_id) if d.party_id else ("s:" + d.id)
+    await results_for(i.client).sync(key, channel=i.channel)
     await formation_screen(i, d, "result")
 
 

@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 import discord
 
-from partynyang.domain import RuleError
+from partynyang.domain import Actor, RuleError
 from partynyang.formation_menu import (
     confirm_formation,
     formation_screen,
@@ -124,17 +124,21 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(d.pairs, [["1", "30"]])
 
     async def test_confirmation_public_once_then_edits_same_result(self):
-        d = draft()
+        d, _ = self.i.client.service.open_formation(Actor("1", "1"))
+        d.set_members(draft().participants)
+        for pair in draft().pairs:
+            d.add_pair(pair)
         d.form()
         await formation_screen(self.i, d, "result")
         await confirm_formation(self.i, d)
         self.assertEqual(len(self.i.client.public_sends), 1)
         with self.assertRaises(RuleError):
             await confirm_formation(self.i, d)
-        original = d.public_message
+        message_id = self.i.client.service.result("s:" + d.id)["message_id"]
+        original = self.i.client.messages[int(message_id)]
         d.form()
         await confirm_formation(self.i, d)
-        self.assertIs(d.public_message, original)
+        self.assertEqual(self.i.client.service.result("s:" + d.id)["message_id"], message_id)
         self.assertEqual(len(self.i.client.public_sends), 1)
         self.assertTrue(all(field.inline for field in original.edits[-1]["embed"].fields))
         self.assertFalse(self.i.client.followups)
@@ -271,3 +275,42 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(panel.formation.participants)
         self.assertTrue(any(isinstance(w, discord.ui.UserSelect) for w in panel.view.widgets))
         self.assertIn("검색", panel.notice)
+
+    async def test_public_snapshot_preview_delete_and_end_recovery(self):
+        from partynyang.team_results import ResultPresenter, result_payload
+
+        service = self.i.client.service
+        d, _ = service.open_formation(Actor("1", "1"))
+        d.set_members([str(n) for n in range(1, 11)])
+        d.form()
+        await formation_screen(self.i, d, "result")
+        await confirm_formation(self.i, d)
+        key = "s:" + d.id
+        original = service.result(key)
+        d.form()
+        await formation_screen(self.i, d, "result")
+        pending = service.result(key)
+        self.assertFalse(pending["valid"])
+        self.assertEqual(pending["snapshot"]["teams"], original["snapshot"]["teams"])
+        self.assertIn("재확정", result_payload(key, pending)["embed"].title)
+        service.result_deleted("1", {original["message_id"]})
+        self.i.client.messages.pop(int(original["message_id"]))
+        await ResultPresenter(self.i.client).sync(key, channel=self.i.channel)
+        self.assertNotEqual(service.result(key)["message_id"], original["message_id"])
+        service.end_formation(Actor("1", "1"), d.id, d.stored_revision)
+        payload = result_payload(key, service.result(key))
+        self.assertTrue(payload["view"].children[0].item.disabled)
+        self.assertIn("종료", payload["embed"].title)
+
+    async def test_expired_panel_resume_keeps_formation(self):
+        await open_formation(self.i)
+        panel = session(self.i)
+        d = panel.formation
+        d.set_members(["1", "2", "3", "4"])
+        d.form()
+        await formation_screen(self.i, d, "result")
+        await panel.close()
+        j = Interaction(self.i.client)
+        await open_formation(j)
+        self.assertEqual(session(j).formation.id, d.id)
+        self.assertEqual(session(j).formation.teams, d.teams)

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import uuid
+from copy import deepcopy
 
 from sqlalchemy import insert, select, update
 
-from .db import team_sessions
-from .domain import require
+from .db import team_results, team_sessions
+from .domain import has_confirmed_teams, require
 from .formation import Formation
 
 
@@ -59,8 +60,17 @@ class TeamStore:
         c.execute(
             update(team_sessions).where(team_sessions.c.id == d.id).values(active=d.active, data=d.dump())
         )
+        self.queue_result(
+            c,
+            "s:" + d.id,
+            d.as_party(),
+            active=d.active,
+            valid=d.confirmed,
+            ready_active=d.ready_active,
+            ready=d.ready,
+        )
 
-    def save_formation(self, actor, draft):
+    def save_formation(self, actor, draft, *, publish_channel=None):
         require(draft.party_id is None and draft.id, "독립 편성만 저장할 수 있습니다.")
         with self.db.transaction() as c:
             current = self.get_formation(draft.id, actor.guild_id, c)
@@ -73,7 +83,88 @@ class TeamStore:
             require(draft.guild_id == current.guild_id and draft.active, "편성 정보가 변경되었습니다.")
             draft.stored_revision += 1
             self.write_formation(c, draft)
+            if publish_channel:
+                require(draft.confirmed, "먼저 팀을 확정하세요.")
+                self.queue_result(
+                    c,
+                    "s:" + draft.id,
+                    draft.as_party(),
+                    channel_id=str(publish_channel),
+                    active=True,
+                    valid=True,
+                )
         return draft
+
+    def result(self, key, guild_id=None, conn=None):
+        if conn is None:
+            with self.db.engine.connect() as c:
+                return self.result(key, guild_id, c)
+        row = conn.execute(select(team_results).where(team_results.c.id == key)).mappings().first()
+        require(row is not None, "공개 결과를 찾을 수 없습니다.")
+        require(guild_id is None or row["guild_id"] == str(guild_id), "다른 서버의 결과입니다.")
+        return deepcopy(row["data"])
+
+    def queue_result(
+        self, c, key, p, *, channel_id=None, active=None, valid=None, ready_active=None, ready=None
+    ):
+        old = c.execute(select(team_results.c.data).where(team_results.c.id == key)).scalar_one_or_none()
+        if old is None and channel_id is None:
+            return
+        data = (
+            deepcopy(old)
+            if old
+            else dict(
+                channel_id=channel_id, message_id=None, version=0, pending=True, sending_at=None, page=0
+            )
+        )
+        valid = has_confirmed_teams(p) if valid is None else valid
+        if valid:
+            snapshot = p.dump()
+            snapshot["team_confirmed"] = True
+            data["snapshot"] = snapshot
+        data.update(
+            active=p.active if active is None else active,
+            valid=valid,
+            ready_active=p.ready_active if ready_active is None else ready_active,
+            ready=p.ready if ready is None else list(ready),
+        )
+        if not valid and "snapshot" in data:
+            data["snapshot"]["voice"] = dict(p.voice)
+        require("snapshot" in data, "확정된 결과만 공개할 수 있습니다.")
+        if old == data:
+            return
+        data["version"] += 1
+        data["pending"] = True
+        if old:
+            c.execute(update(team_results).where(team_results.c.id == key).values(data=data))
+        else:
+            c.execute(insert(team_results).values(id=key, guild_id=p.guild_id, data=data))
+
+    def result_state(self, key, *, expected=None, **values):
+        with self.db.transaction() as c:
+            data = self.result(key, conn=c)
+            if expected is not None and data["version"] != expected:
+                values.pop("pending", None)
+            data.update(values)
+            c.execute(update(team_results).where(team_results.c.id == key).values(data=data))
+            return data
+
+    def result_list(self, *, pending=False):
+        with self.db.engine.connect() as c:
+            return [
+                (key, data)
+                for key, data in c.execute(select(team_results.c.id, team_results.c.data))
+                if not pending or data["pending"]
+            ]
+
+    def result_deleted(self, guild_id, ids):
+        with self.db.transaction() as c:
+            for key, data in c.execute(
+                select(team_results.c.id, team_results.c.data).where(team_results.c.guild_id == str(guild_id))
+            ).all():
+                if data["message_id"] in ids:
+                    data.update(message_id=None, pending=True, sending_at=None)
+                    c.execute(update(team_results).where(team_results.c.id == key).values(data=data))
 
     def end_formation(self, actor, session_id, expected_revision):
         with self.db.transaction() as c:

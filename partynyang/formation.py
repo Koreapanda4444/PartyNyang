@@ -67,9 +67,11 @@ class Formation:
             party_id=p.id,
             party_revision=p.revision,
             voice=dict(p.voice),
+            confirmed=p.team_confirmed,
         )
         if pairs != p.groups or p.team_stale:
             result.teams = []
+            result.confirmed = False
         return result
 
     @property

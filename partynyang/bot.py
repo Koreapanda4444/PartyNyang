@@ -13,6 +13,7 @@ from .interactions import ActionButton
 from .panels import PanelStore, handle_panel_interaction
 from .presenter import Presenter
 from .service import Service
+from .team_results import ResultButton, results_for
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +36,7 @@ class PartyNyang(commands.Bot):
 
     async def setup_hook(self):
         await asyncio.to_thread(self.service.restore)
-        self.add_dynamic_items(ActionButton, Portal)
+        self.add_dynamic_items(ActionButton, Portal, ResultButton)
         await self.add_cog(Commands(self))
         if dev_guild := os.getenv("DEV_GUILD_ID"):
             guild = discord.Object(id=int(dev_guild))
@@ -56,6 +57,7 @@ class PartyNyang(commands.Bot):
                 self._restored_members = True
             self.panels.prune()
             await self.presenter.tick()
+            await results_for(self).tick()
         except Exception:
             log.exception("모집 복구·예약 작업 실패. 다음 주기에 재시도합니다.")
 
@@ -112,6 +114,7 @@ class PartyNyang(commands.Bot):
 
     async def messages_deleted(self, guild_id, message_ids):
         ids = {str(message_id) for message_id in message_ids}
+        await asyncio.to_thread(self.service.result_deleted, str(guild_id), ids)
         for p in await asyncio.to_thread(self.service.list, str(guild_id), active=True):
             async with self.presenter.locks[p.id]:
                 p = await asyncio.to_thread(self.service.get, p.id, str(guild_id))

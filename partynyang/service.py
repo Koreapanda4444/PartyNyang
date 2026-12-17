@@ -91,6 +91,7 @@ class Service(TeamStore):
         p.revision += 1
         p.dirty = True
         c.execute(update(parties).where(parties.c.id == p.id).values(data=p.dump()))
+        self.queue_result(c, "p:" + p.id, p)
 
     def emit(self, c, p, kind, payload=None):
         if kind != "promoted":
@@ -524,6 +525,8 @@ class Service(TeamStore):
         check_teams(p)
         p.team_confirmed = True
         p.voice = {k: v for k, v in p.voice.items() if k == "common" or int(k) < len(p.teams)}
+        if a.get("result_channel"):
+            self.queue_result(c, "p:" + p.id, p, channel_id=str(a["result_channel"]))
 
     def _group_add(self, c, p, actor, a, s, now):
         users = list(map(str, a["users"]))
