@@ -4,6 +4,8 @@ import asyncio
 import json
 import time
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import discord
 
@@ -24,6 +26,15 @@ from tests.test_formation import draft
 class PanelTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.i = Interaction()
+        from partynyang.db import Database
+        from partynyang.service import Service
+
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        db = Database(f"sqlite:///{Path(temp.name) / 'sessions.sqlite3'}")
+        self.addCleanup(db.engine.dispose)
+        db.migrate()
+        self.i.client.service = Service(db)
 
     def next_click(self, view, item):
         j = Interaction(self.i.client, message=self.i.original)

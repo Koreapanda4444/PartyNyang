@@ -120,3 +120,57 @@ class RecruitmentTests(unittest.TestCase):
         with self.assertRaises(RuleError):
             self.service.execute(p.id, Actor("3", "1"), "join")
         self.assertFalse(p.accepting)
+
+
+class SessionStorageTests(unittest.TestCase):
+    def setUp(self):
+        self.db = Database("sqlite:///:memory:")
+        metadata.create_all(self.db.engine)
+        self.service = Service(self.db)
+        self.actor = Actor("90", "1")
+        self.addCleanup(self.db.engine.dispose)
+
+    def test_resume_restart_and_explicit_new_session(self):
+        d, created = self.service.open_formation(self.actor)
+        self.assertTrue(created)
+        d.set_members([str(n) for n in range(1, 11)])
+        d.add_pair(["1", "2"])
+        d.form()
+        d.voice = {"common": "100", "0": "101", "1": "102"}
+        self.service.save_formation(self.actor, d)
+        resumed, created = Service(self.db).open_formation(self.actor)
+        self.assertFalse(created)
+        self.assertEqual(resumed.dump(), d.dump())
+        fresh, created = self.service.open_formation(self.actor, new=True)
+        self.assertTrue(created)
+        self.assertNotEqual(fresh.id, d.id)
+        self.assertFalse(self.service.get_formation(d.id).active)
+        self.assertEqual(self.service.get_formation(d.id).voice, d.voice)
+
+    def test_owner_and_optimistic_revision_guards(self):
+        d, _ = self.service.open_formation(self.actor)
+        stale = Formation.load(d.dump())
+        d.set_members(["1", "2"])
+        self.service.save_formation(self.actor, d)
+        for actor, value in [(self.actor, stale), (Actor("91", "1"), d), (Actor("90", "2"), d)]:
+            with self.assertRaises(RuleError):
+                self.service.save_formation(actor, value)
+        self.assertEqual(self.service.get_formation(d.id).participants, ["1", "2"])
+        self.service.end_formation(self.actor, d.id, d.stored_revision)
+        with self.assertRaises(RuleError):
+            self.service.save_formation(self.actor, d)
+
+    def test_departure_invalidates_and_deleted_channel_preserves_others(self):
+        d, _ = self.service.open_formation(self.actor)
+        d.set_members(["1", "2", "3", "4"])
+        d.add_pair(["1", "2"])
+        d.form()
+        d.confirmed = True
+        d.voice = {"common": "100", "0": "101", "1": "102"}
+        self.service.save_formation(self.actor, d)
+        self.service.formation_member_departed("1", "1")
+        restored = self.service.get_formation(d.id)
+        self.assertFalse(restored.confirmed)
+        self.assertNotIn("1", restored.participants)
+        self.service.formation_channel_deleted("1", "101")
+        self.assertEqual(self.service.get_formation(d.id).voice, {"common": "100", "1": "102"})

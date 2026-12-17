@@ -85,3 +85,40 @@ class TeamStore:
                 d.stored_revision += 1
                 self.write_formation(c, d)
             return d
+
+    def formation_member_departed(self, guild_id, user):
+        with self.db.transaction() as c:
+            rows = (
+                c.execute(
+                    select(team_sessions.c.data).where(
+                        team_sessions.c.guild_id == str(guild_id), team_sessions.c.active.is_(True)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for data in rows:
+                d = Formation.load(data)
+                if str(user) in d.participants:
+                    d.set_members([u for u in d.participants if u != str(user)])
+                    d.stored_revision += 1
+                    self.write_formation(c, d)
+
+    def formation_channel_deleted(self, guild_id, channel_id):
+        with self.db.transaction() as c:
+            rows = (
+                c.execute(
+                    select(team_sessions.c.data).where(
+                        team_sessions.c.guild_id == str(guild_id), team_sessions.c.active.is_(True)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for data in rows:
+                d = Formation.load(data)
+                voice = {k: v for k, v in d.voice.items() if v != str(channel_id)}
+                if voice != d.voice:
+                    d.voice = voice
+                    d.stored_revision += 1
+                    self.write_formation(c, d)

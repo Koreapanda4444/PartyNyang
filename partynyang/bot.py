@@ -80,6 +80,17 @@ class PartyNyang(commands.Bot):
                     except discord.Forbidden:
                         log.warning("서버 멤버 복구 조회 권한 없음: %s", guild.id)
                         break
+            for d in await asyncio.to_thread(self.service.list_formations, str(guild.id)):
+                for user in d.participants:
+                    if user in checked or guild.get_member(int(user)) is not None:
+                        continue
+                    checked.add(user)
+                    try:
+                        await guild.fetch_member(int(user))
+                    except discord.NotFound:
+                        await asyncio.to_thread(self.service.formation_member_departed, str(guild.id), user)
+                    except discord.Forbidden:
+                        break
 
     async def on_interaction(self, interaction):
         try:
@@ -89,6 +100,7 @@ class PartyNyang(commands.Bot):
 
     async def on_member_remove(self, member):
         await asyncio.to_thread(self.service.member_departed, str(member.guild.id), str(member.id))
+        await asyncio.to_thread(self.service.formation_member_departed, str(member.guild.id), str(member.id))
 
     async def on_raw_message_delete(self, payload):
         if payload.guild_id:
@@ -127,6 +139,9 @@ class PartyNyang(commands.Bot):
     async def on_guild_channel_delete(self, channel):
         affected = await asyncio.to_thread(self.service.list, str(channel.guild.id), active=True)
         await asyncio.to_thread(self.service.channel_deleted, str(channel.guild.id), str(channel.id))
+        await asyncio.to_thread(
+            self.service.formation_channel_deleted, str(channel.guild.id), str(channel.id)
+        )
         for p in affected:
             if p.channel_id == str(channel.id):
                 async with self.presenter.locks[p.id]:

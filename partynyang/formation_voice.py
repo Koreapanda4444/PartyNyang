@@ -5,6 +5,7 @@ import asyncio
 import discord
 
 from .domain import VoiceConflict, check_teams, require
+from .formation_session import persist, validate_live
 from .interactions import actor, perform, reply
 from .messages import voice_text
 from .panels import acknowledge, screen
@@ -12,6 +13,7 @@ from .ui import Menu, confirm_task
 
 
 async def authorize_voice(i, d, *, teams=True):
+    await validate_live(i, d)
     require(
         str(i.user.id) == d.owner and str(i.guild_id) == d.guild_id, "이 세션의 진행자만 조작할 수 있습니다."
     )
@@ -80,6 +82,7 @@ async def save_voice(i, d, team, channel_id, *, shared=False):
             d.voice[team] = str(channel_id)
         else:
             d.voice.pop(team, None)
+        await persist(i, d)
 
 
 async def formation_voice(i, d, team="common", notice="", page=0):
@@ -94,6 +97,7 @@ async def formation_voice(i, d, team="common", notice="", page=0):
 @screen("통화방 관리")
 async def draft_voice_screen(i, d, team="common", notice="", page=0):
     await acknowledge(i)
+    await persist(i, d)
     await authorize_voice(i, d, teams=False)
     view = Menu(i)
     options = [("common", "공용 통화방 (대기실)")] + [

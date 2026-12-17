@@ -9,7 +9,8 @@ import discord
 from .components import clipped, safe
 from .domain import RuleError, check_teams, require
 from .formation import Formation, aligned_rows
-from .interactions import perform, reply
+from .formation_session import persist
+from .interactions import actor, perform, reply
 from .panels import acknowledge, screen, session
 from .ui import Form, Menu
 
@@ -26,7 +27,7 @@ def people_text(users):
     return " · ".join(f"<@{u}>" for u in users) or "없음"
 
 
-async def open_formation(i, *, party=None):
+async def open_formation(i, *, party=None, session_id=None, new=False):
     await acknowledge(i)
     # A single panel owns the draft; no changes reach recruitment until confirmation.
     panel = session(i)
@@ -37,7 +38,16 @@ async def open_formation(i, *, party=None):
         extras(i)["panel"] = panel
     draft = getattr(panel, "formation", None)
     party_id = party.id if party else None
-    if draft is None or draft.party_id != party_id:
+    created = False
+    if party is None:
+        if session_id:
+            draft = await asyncio.to_thread(i.client.service.get_formation, session_id, str(i.guild_id))
+            require(draft.active and draft.owner == str(i.user.id), "종료되었거나 다른 진행자의 편성입니다.")
+        else:
+            draft, created = await asyncio.to_thread(i.client.service.open_formation, actor(i), new=new)
+        panel.formation = draft
+        panel.notice = "새 편성을 시작했습니다." if created else "진행 중인 편성을 이어갑니다."
+    if party is not None and (draft is None or draft.party_id != party_id):
         draft = (
             Formation.from_party(party, str(i.user.id))
             if party
@@ -46,11 +56,11 @@ async def open_formation(i, *, party=None):
         panel.formation = draft
         if party and draft.pairs != party.groups:
             panel.notice = "기존의 중복·다인 맞밸 그룹은 새 쌍으로 다시 지정하세요."
-        if party is None and i.user.voice and i.user.voice.channel:
-            try:
-                await import_voice(i, draft, i.user.voice.channel)
-            except RuleError as error:
-                panel.notice = str(error) + " 사용자 검색으로 참가자를 추가할 수 있습니다."
+    if created and i.user.voice and i.user.voice.channel:
+        try:
+            await import_voice(i, draft, i.user.voice.channel)
+        except RuleError as error:
+            panel.notice = str(error) + " 사용자 검색으로 참가자를 추가할 수 있습니다."
     await formation_screen(i, draft, "result" if draft.teams else "members")
 
 
@@ -104,6 +114,7 @@ async def formation_screen(i, draft, tab="members", page=0, editing=None, first=
         str(i.user.id) == draft.owner and str(i.guild_id) == draft.guild_id,
         "이 세션의 진행자만 변경할 수 있습니다.",
     )
+    await persist(i, draft)
     view = Menu(i, draft.party_id)
 
     async def switch(j, value):
@@ -291,6 +302,26 @@ async def recruitment_screen(i, d, page=0):
 
 
 async def settings_controls(i, view, d):
+    if not d.party_id:
+        from .ui import confirm_task
+
+        async def fresh(j):
+            await confirm_task(
+                j, "현재 편성을 종료하고 새 편성을 시작할까요?", lambda k: open_formation(k, new=True)
+            )
+
+        async def finish(j):
+            async def end(k):
+                await asyncio.to_thread(k.client.service.end_formation, actor(k), d.id, d.stored_revision)
+                await session(k).close(k)
+
+            await confirm_task(
+                j, "현재 편성을 종료할까요? 저장된 결과는 종료 상태로 남습니다.", end, danger=True
+            )
+
+        view.button("새 편성 시작", fresh)
+        view.button("현재 편성 종료", finish, style=discord.ButtonStyle.danger)
+
     async def mode(j, value):
         d.configure(d.count, d.size, value, d.uneven)
         await formation_screen(j, d, "settings")

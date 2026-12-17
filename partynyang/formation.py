@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field, fields
 from math import ceil
 
 from .domain import Party, check_teams, require, reroll_teams, validate_pairs
@@ -37,9 +37,7 @@ class Formation:
     ready: list[str] = field(default_factory=list)
 
     def dump(self):
-        data = asdict(self)
-        data.pop("public_message", None)
-        return data
+        return {f.name: deepcopy(getattr(self, f.name)) for f in fields(self) if f.name != "public_message"}
 
     @classmethod
     def load(cls, data):
