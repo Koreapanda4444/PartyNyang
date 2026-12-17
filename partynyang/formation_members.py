@@ -15,6 +15,7 @@ async def member_management(i, d, action="assign", team=0, page=0):
     from .formation_menu import add_select, formation_screen, member_label, pager, people_text
 
     await persist(i, d)
+    team = min(max(0, team), d.count - 1)
     view = Menu(i, d.party_id)
     view.select(
         [
@@ -86,6 +87,7 @@ async def team_names_screen(i, d, team=0):
     from .ui import Form
 
     await persist(i, d)
+    team = min(max(0, team), d.count - 1)
     view = Menu(i, d.party_id)
     names = d.as_party().team_names
     view.select(

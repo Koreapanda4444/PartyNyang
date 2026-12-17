@@ -422,3 +422,15 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.i.client.service.get_formation(d.id).active)
         self.assertTrue(panel.closed)
         self.assertFalse(self.i.client.public_sends)
+
+    async def test_team_editors_reopen_after_team_count_reduction(self):
+        from partynyang.formation_members import member_management, team_names_screen
+
+        d = draft(50, 0)
+        d.configure(25, None, "random", True)
+        await member_management(self.i, d, team=24)
+        d.configure(2, None, "random", True)
+        await member_management(self.i, d, team=24)
+        self.assert_components_valid(session(self.i).view)
+        await team_names_screen(self.i, d, team=24)
+        self.assert_components_valid(session(self.i).view)
