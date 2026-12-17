@@ -669,11 +669,17 @@ class Service(TeamStore):
 
     def _ready_start(self, c, p, actor, a, s, now):
         p.ready_active, p.ready = True, []
+        p.ready_round += 1
 
     def _ready_cancel(self, c, p, actor, a, s, now):
         p.ready_active, p.ready = False, []
+        p.ready_round += 1
 
     def _ready(self, c, p, actor, a, s, now):
+        require(
+            a.get("round_id", p.ready_round) == p.ready_round,
+            "새 준비 확인이 시작되었습니다. 최신 버튼을 사용하세요.",
+        )
         require(p.ready_active and actor.id in p.participants, "준비 확인 중인 참가자만 응답할 수 있습니다.")
         if actor.id in p.ready:
             p.ready.remove(actor.id)

@@ -36,6 +36,7 @@ class Formation:
     ended_at: float | None = None
     ready_active: bool = False
     ready: list[str] = field(default_factory=list)
+    ready_round: int = 0
 
     def dump(self):
         return {f.name: deepcopy(getattr(self, f.name)) for f in fields(self) if f.name != "public_message"}
@@ -89,6 +90,7 @@ class Formation:
         self.revision += 1
         self.confirmed = False
         self.ready_active, self.ready = False, []
+        self.ready_round += 1
         if clear:
             self.teams = []
 
@@ -173,6 +175,9 @@ class Formation:
             voice=dict(self.voice),
             voice_defaults=dict(self.voice_defaults),
             team_count=self.count,
+            ready_active=self.ready_active,
+            ready=list(self.ready),
+            ready_round=self.ready_round,
         )
 
     def form(self):

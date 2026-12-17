@@ -195,3 +195,24 @@ class SessionStorageTests(unittest.TestCase):
         changed = self.service.execute(p.id, admin, "voice", team="0", channel=None)
         self.assertEqual(changed.voice, {"common": "110", "1": "112"})
         self.assertEqual(self.service.settings("1")["default_team_voice"]["0"], "111")
+
+    def test_ready_round_rejects_old_buttons_and_deduplicates(self):
+        d, _ = self.service.open_formation(self.actor)
+        d.set_members(["1", "2", "3", "4"])
+        d.form()
+        d.confirmed, d.ready_active, d.ready_round = True, True, 1
+        self.service.save_formation(self.actor, d)
+        participant = Actor("1", "1")
+        self.service.formation_ready(participant, d.id, "same", 1)
+        self.service.formation_ready(participant, d.id, "same", 1)
+        self.assertEqual(self.service.get_formation(d.id).ready, ["1"])
+        d.voice = {"common": "100"}
+        self.service.save_formation(self.actor, d)
+        self.assertEqual(self.service.get_formation(d.id).ready, ["1"])
+        d.ready_round += 1
+        d.ready = []
+        self.service.save_formation(self.actor, d)
+        with self.assertRaises(RuleError):
+            self.service.formation_ready(participant, d.id, "old", 1)
+        with self.assertRaises(RuleError):
+            self.service.formation_ready(Actor("99", "1"), d.id, "outsider", 2)

@@ -314,3 +314,21 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         await open_formation(j)
         self.assertEqual(session(j).formation.id, d.id)
         self.assertEqual(session(j).formation.teams, d.teams)
+
+    async def test_management_screens_follow_component_limits(self):
+        from partynyang.formation_members import member_management, team_names_screen
+        from partynyang.settings_menu import channels_menu
+
+        d = draft(500, 0)
+        d.configure(25, None, "random", True)
+        d.form()
+        d.confirmed = True
+        await formation_screen(self.i, d, "match", 6)
+        self.assert_components_valid(session(self.i).view)
+        await member_management(self.i, d, page=19)
+        self.assert_components_valid(session(self.i).view)
+        await team_names_screen(self.i, d, 24)
+        self.assert_components_valid(session(self.i).view)
+        self.i.user.guild_permissions.administrator = True
+        await channels_menu(self.i, "default_voice", "24", 1)
+        self.assert_components_valid(session(self.i).view)

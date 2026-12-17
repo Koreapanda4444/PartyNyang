@@ -5,7 +5,7 @@ from copy import deepcopy
 
 from sqlalchemy import insert, select, update
 
-from .db import team_results, team_sessions
+from .db import receipts, team_results, team_sessions
 from .domain import default_voice_map, has_confirmed_teams, require
 from .formation import Formation
 
@@ -84,6 +84,8 @@ class TeamStore:
                 "다른 화면에서 편성이 변경되었습니다. /팀편성으로 최신 편성을 다시 여세요.",
             )
             require(draft.guild_id == current.guild_id and draft.active, "편성 정보가 변경되었습니다.")
+            if current.ready_round == draft.ready_round:
+                draft.ready = list(current.ready)
             draft.stored_revision += 1
             self.write_formation(c, draft)
             if publish_channel:
@@ -130,6 +132,7 @@ class TeamStore:
             valid=valid,
             ready_active=p.ready_active if ready_active is None else ready_active,
             ready=p.ready if ready is None else list(ready),
+            ready_round=p.ready_round,
         )
         if not valid and "snapshot" in data:
             data["snapshot"]["voice"] = dict(p.voice)
@@ -236,3 +239,22 @@ class TeamStore:
                         )
                     )
         return conflicts
+
+    def formation_ready(self, actor, session_id, request_id, round_id):
+        request_id = "team-ready:" + str(request_id)
+        with self.db.transaction() as c:
+            d = self.get_formation(session_id, actor.guild_id, c)
+            require(
+                d.active and d.confirmed and d.ready_active and d.ready_round == round_id,
+                "준비 확인이 종료되거나 새로 시작되었습니다. 최신 버튼을 사용하세요.",
+            )
+            require(actor.id in d.participants, "편성 참가자만 준비 상태를 변경할 수 있습니다.")
+            if c.execute(select(receipts.c.id).where(receipts.c.id == request_id)).first():
+                return d
+            if actor.id in d.ready:
+                d.ready.remove(actor.id)
+            else:
+                d.ready.append(actor.id)
+            self.write_formation(c, d)
+            c.execute(insert(receipts).values(id=request_id, party_id="s:" + d.id, created=self.clock()))
+            return d

@@ -132,8 +132,12 @@ async def voice_menu(i, p, result=None):
 
     async def move(j, target):
         await acknowledge(j)
-        result = await move_members(j, p, target=target)
-        await voice_menu(j, await current(j, p.id), result)
+
+        async def apply(k, sources):
+            result = await move_members(k, p, target=target, approved_sources=sources)
+            await voice_menu(k, await current(k, p.id), result)
+
+        await request_movement(j, await current(j, p.id), target=target, callback=apply)
 
     async def configure(j):
         await voice_settings(j, await current(j, p.id))
@@ -234,13 +238,18 @@ async def voice_settings(i, p, key="common", page=0):
     )
 
 
-async def move_members(i, p, *, target):
+async def move_members(i, p, *, target, approved_sources=None):
     service = i.client.service
     async with i.client.presenter.locks[p.id]:
         latest = await current(i, p.id)
         settings = await asyncio.to_thread(service.settings, latest.guild_id)
         service.authorize(latest, actor(i), "voice", settings)
         require(latest.active, "종료된 모집에서는 이동할 수 없습니다.")
+        require(i.user.guild_permissions.move_members, "실행자의 멤버 이동 권한이 필요합니다.")
+        require(
+            latest.voice == p.voice and (target != "teams" or latest.teams == p.teams),
+            "통화방 또는 팀이 변경되었습니다. 이동 대상을 다시 확인하세요.",
+        )
 
         async def validate(user, key):
             fresh = await current(i, p.id)
@@ -255,10 +264,12 @@ async def move_members(i, p, *, target):
                 require(has_confirmed_teams(fresh), "팀 편성이 변경되었습니다. 다시 확정하세요.")
                 require(user in fresh.teams[int(key)], "참가자의 팀이 변경되었습니다. 다시 실행하세요.")
 
-        return await transfer_members(i, latest, target=target, validate=validate)
+        return await transfer_members(
+            i, latest, target=target, validate=validate, approved_sources=approved_sources
+        )
 
 
-async def transfer_members(i, p, *, target, validate=None):
+async def transfer_members(i, p, *, target, validate=None, approved_sources=None):
     require(target in {"teams", "common"}, "팀별 이동 또는 공용 집결을 선택하세요.")
     require(p.active, "종료된 모집에서는 이동할 수 없습니다.")
     if target == "teams":
@@ -295,6 +306,11 @@ async def transfer_members(i, p, *, target, validate=None):
             if source.id == channel.id:
                 already += 1
                 continue
+            if approved_sources is not None:
+                require(
+                    str(source.id) in set(p.voice.values()) or approved_sources.get(user) == str(source.id),
+                    "이동 확인 후 다른 통화방에 접속했습니다. 대상을 다시 확인하세요.",
+                )
             source_perms = source.permissions_for(i.guild.me)
             target_perms = channel.permissions_for(i.guild.me)
             require(
@@ -366,3 +382,33 @@ async def assign_voice(i, party_id, team, channel_id, *, shared=False, expected_
         return
     sync_voice_draft(i, expected_revision, updated)
     await reply(i, "통화방을 지정했습니다." if channel_id else "선택한 통화방 지정을 해제했습니다.")
+
+
+async def request_movement(i, p, *, target, callback):
+    require(i.user.guild_permissions.move_members, "실행자의 멤버 이동 권한이 필요합니다.")
+    if target == "teams":
+        require(has_confirmed_teams(p), "유효한 팀을 확정한 뒤 이동하세요.")
+        destinations = {u: p.voice.get(str(n)) for n, team in enumerate(p.teams) for u in team}
+    else:
+        require("common" in p.voice, "공용 대기실을 먼저 지정하세요.")
+        destinations = {u: p.voice["common"] for u in p.participants}
+    sources, outside = {}, []
+    for user in p.participants:
+        member = i.guild.get_member(int(user))
+        source = member.voice.channel if member and member.voice else None
+        if source is None:
+            continue
+        sources[user] = str(source.id)
+        destination = destinations.get(user)
+        if destination and str(source.id) not in set(p.voice.values()):
+            source_name = f"<#{source.id}>" if source.permissions_for(i.user).view_channel else "다른 통화방"
+            outside.append(f"<@{user}> · {source_name} → <#{destination}>")
+    if outside:
+        return await confirm_task(
+            i,
+            f"## 다른 통화방에서 이동 · {len(outside)}명\n"
+            + "\n".join(outside[:12])
+            + "\n\n표시한 대상과 나머지 접속 참가자를 이동할까요?",
+            lambda j: callback(j, sources),
+        )
+    await callback(i, sources)

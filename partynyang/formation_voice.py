@@ -166,8 +166,13 @@ async def draft_voice_screen(i, d, team="common", notice="", page=0):
 
     async def move(j, target):
         await acknowledge(j)
-        result = await move_formation(j, d, target=target)
-        await draft_voice_screen(j, d, team, result, page)
+        from .voice import request_movement
+
+        async def apply(k, sources):
+            result = await move_formation(k, d, target=target, approved_sources=sources)
+            await draft_voice_screen(k, d, team, result, page)
+
+        await request_movement(j, d.as_party(), target=target, callback=apply)
 
     picker.callback = assign
     view.add_item(picker)
@@ -249,12 +254,12 @@ async def gather_lobby(i, d):
     return await move_formation(i, d, target="common")
 
 
-async def move_formation(i, d, *, target):
+async def move_formation(i, d, *, target, approved_sources=None):
     from .voice import move_members, transfer_members
 
     p = await authorize_voice(i, d, teams=target == "teams")
     if d.party_id:
-        return await move_members(i, p, target=target)
+        return await move_members(i, p, target=target, approved_sources=approved_sources)
     require(i.user.guild_permissions.move_members, "진행자의 멤버 이동 권한이 필요합니다.")
     async with i.client.presenter.locks[f"formation:{d.guild_id}:{d.owner}"]:
         await authorize_voice(i, d, teams=target == "teams")
@@ -269,7 +274,9 @@ async def move_formation(i, d, *, target):
             )
             require(i.user.guild_permissions.move_members, "진행자의 멤버 이동 권한이 변경되었습니다.")
 
-        return await transfer_members(i, d.as_party(), target=target, validate=validate)
+        return await transfer_members(
+            i, d.as_party(), target=target, validate=validate, approved_sources=approved_sources
+        )
 
 
 async def restore_defaults(i, d, *, shared=False):

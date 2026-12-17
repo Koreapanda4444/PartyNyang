@@ -123,3 +123,30 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuleError):
             await move_teams(self.i, self.d)
         check_teams(self.d.as_party())
+
+    async def test_unrelated_voice_requires_confirmation_and_detects_source_change(self):
+        from unittest.mock import AsyncMock
+
+        from partynyang.panels import session
+        from partynyang.voice import request_movement, transfer_members
+
+        await create_channels(self.i, self.d)
+        source = voice_channel(80, self.i.guild)
+        self.i.guild.get_member(1).voice = SimpleNamespace(channel=source)
+        callback = AsyncMock()
+        await request_movement(self.i, self.d.as_party(), target="teams", callback=callback)
+        callback.assert_not_called()
+        panel = session(self.i)
+        self.assertIn("→", panel.content)
+        button = panel.view.widgets[0]
+        click = Interaction(self.i.client, message=self.i.original)
+        click.extras["panel"] = panel
+        click.data = {"custom_id": button.custom_id}
+        await button.callback(click)
+        callback.assert_awaited_once()
+        self.i.guild.get_member(1).voice = SimpleNamespace(channel=voice_channel(81, self.i.guild))
+        result = await transfer_members(
+            self.i, self.d.as_party(), target="teams", approved_sources={"1": "80"}
+        )
+        self.assertIn("실패 1명", result)
+        self.i.guild.get_member(1).move_to.assert_not_called()

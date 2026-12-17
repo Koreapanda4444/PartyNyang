@@ -16,6 +16,8 @@ async def persist(i, d):
     if current.stored_revision != d.stored_revision:
         d.__dict__.update(current.__dict__)
         require(False, "다른 화면에서 편성이 변경되었습니다. 최신 상태를 불러왔습니다. 다시 선택하세요.")
+    if current.ready_round == d.ready_round:
+        d.ready = list(current.ready)
     if current.dump() != d.dump():
         try:
             await asyncio.to_thread(service.save_formation, actor(i), d)

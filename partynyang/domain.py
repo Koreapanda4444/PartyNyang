@@ -151,6 +151,7 @@ class Party:
     team_count: int = 2
     ready_active: bool = False
     ready: list[str] = field(default_factory=list)
+    ready_round: int = 0
     reminder_enabled: bool = False
     reminder_mode: str = "reminder"
     reminder_minutes: int = 10

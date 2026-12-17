@@ -38,7 +38,7 @@ def result_payload(key, data, page=None):
     view = discord.ui.View(timeout=None)
     view.add_item(ResultButton(key, "manage", page, disabled=not data["active"]))
     if data["active"] and data["valid"] and data["ready_active"]:
-        view.add_item(ResultButton(key, "ready", page))
+        view.add_item(ResultButton(key, "ready", data["ready_round"]))
     if result_pages(p) > 1:
         view.add_item(ResultButton(key, "page", page - 1, label="이전", disabled=page == 0))
         view.add_item(ResultButton(key, "page", page + 1, label="다음", disabled=page + 1 >= result_pages(p)))
@@ -83,11 +83,13 @@ class ResultButton(
             require(data["active"], "종료된 편성입니다.")
             if self.action == "ready":
                 if self.key.startswith("s:"):
-                    await asyncio.to_thread(service.formation_ready, actor(i), self.key[2:], str(i.id))
+                    await asyncio.to_thread(
+                        service.formation_ready, actor(i), self.key[2:], str(i.id), self.page
+                    )
                 else:
                     from .interactions import perform
 
-                    await perform(i, self.key[2:], "ready")
+                    await perform(i, self.key[2:], "ready", round_id=self.page)
                 await results_for(i.client).sync(self.key, channel=i.channel)
                 return
             from .formation_menu import open_formation

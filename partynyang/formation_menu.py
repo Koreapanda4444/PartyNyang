@@ -13,7 +13,13 @@ from .interactions import actor, perform, reply
 from .panels import acknowledge, screen, session
 from .ui import Form, Menu
 
-TABS = [("members", "참가자"), ("settings", "팀 설정"), ("pairs", "맞밸"), ("result", "결과")]
+TABS = [
+    ("members", "참가자"),
+    ("settings", "팀 설정"),
+    ("pairs", "맞밸"),
+    ("result", "결과"),
+    ("match", "내전 운영"),
+]
 PAGE_SIZE = 20
 
 
@@ -60,7 +66,7 @@ async def open_formation(i, *, party=None, session_id=None, new=False):
             await import_voice(i, draft, i.user.voice.channel)
         except RuleError as error:
             panel.notice = str(error) + " 사용자 검색으로 참가자를 추가할 수 있습니다."
-    await formation_screen(i, draft, "result" if draft.teams else "members")
+    await formation_screen(i, draft, "match" if draft.confirmed else "result" if draft.teams else "members")
 
 
 async def set_members(i, draft, users):
@@ -126,6 +132,10 @@ async def formation_screen(i, draft, tab="members", page=0, editing=None, first=
         body = await settings_controls(i, view, draft)
     elif tab == "pairs":
         body = await pair_controls(i, view, draft, page, editing, first)
+    elif tab == "match":
+        from .match_menu import match_controls
+
+        body = await match_controls(i, view, draft, page)
     else:
         body = await result_controls(i, view, draft, page)
     await reply(i, body, view=view)
@@ -538,7 +548,7 @@ async def confirm_formation(i, d):
 
     key = ("p:" + d.party_id) if d.party_id else ("s:" + d.id)
     await results_for(i.client).sync(key, channel=i.channel)
-    await formation_screen(i, d, "result")
+    await formation_screen(i, d, "match")
 
 
 async def result_controls(i, view, d, page):
