@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 import discord
 
-from .domain import Party, require
+from .domain import Party, RuleError, require
 from .interactions import actor, report_error
 from .messages import voice_text
 from .panels import acknowledge
@@ -117,7 +117,10 @@ class ResultPresenter:
 
     async def sync(self, key, *, channel=None):
         async with self.bot.presenter.locks["result:" + key]:
-            data = await asyncio.to_thread(self.service.result, key)
+            try:
+                data = await asyncio.to_thread(self.service.result, key)
+            except RuleError:
+                return
             if not data["pending"]:
                 return
             if channel is None or str(channel.id) != data["channel_id"]:

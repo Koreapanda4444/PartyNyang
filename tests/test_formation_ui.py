@@ -408,3 +408,17 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         p = service.execute(p.id, owner, "remove", user="4")
         with self.assertRaises(RuleError):
             await authorize_voice(self.i, d)
+
+    async def test_end_before_first_publication_closes_session_and_panel(self):
+        await open_formation(self.i)
+        panel = session(self.i)
+        d = panel.formation
+        await formation_screen(self.i, d, "match")
+        view = panel.view
+        end = next(w for w in view.widgets if isinstance(w, discord.ui.Button) and w.label == "편성 종료")
+        await end.callback(self.next_click(view, end))
+        confirm = panel.view.widgets[0]
+        await confirm.callback(self.next_click(panel.view, confirm))
+        self.assertFalse(self.i.client.service.get_formation(d.id).active)
+        self.assertTrue(panel.closed)
+        self.assertFalse(self.i.client.public_sends)
