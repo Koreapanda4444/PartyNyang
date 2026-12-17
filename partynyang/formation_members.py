@@ -60,8 +60,7 @@ async def member_management(i, d, action="assign", team=0, page=0):
     )
 
     async def unlock_all(j):
-        d.locks.clear()
-        d.revision += 1
+        d.unlock_all()
         await member_management(j, d, action, team, page)
 
     view.button("전체 고정 해제", unlock_all)
@@ -72,5 +71,49 @@ async def member_management(i, d, action="assign", team=0, page=0):
         f"## 미배치 {len(d.unassigned)}명 · 팀 고정 {len(d.locks)}명\n"
         + people_text(d.unassigned[page * 25 : (page + 1) * 25])
         + "\n\n참가자를 선택하면 바로 반영합니다. 모든 참가자를 배치한 뒤 팀을 확정하세요.",
+        view=view,
+    )
+
+
+@screen("팀 이름")
+async def team_names_screen(i, d, team=0):
+    from .formation_menu import formation_screen
+    from .ui import Form
+
+    await persist(i, d)
+    view = Menu(i, d.party_id)
+    names = d.as_party().team_names
+    view.select(
+        [(str(n), name) for n, name in enumerate(names)],
+        lambda j, value: team_names_screen(j, d, int(value)),
+        "이름을 변경할 팀",
+    )
+
+    async def rename(j):
+        async def submit(k, values):
+            d.rename(team, values["name"])
+            await team_names_screen(k, d, team)
+
+        await j.response.send_modal(
+            Form(j, "팀 이름 변경", [("name", "팀 이름", names[team], True, 50)], submit)
+        )
+
+    async def reset(j):
+        d.rename(team)
+        await team_names_screen(j, d, team)
+
+    async def reset_all(j):
+        for n in range(d.count):
+            d.rename(n)
+        await team_names_screen(j, d, team)
+
+    view.button("선택한 팀 이름 변경", rename, style=discord.ButtonStyle.primary)
+    view.button("선택한 팀 기본 이름", reset)
+    view.button("모든 팀 기본 이름", reset_all)
+    view.button("팀 설정으로", lambda j: formation_screen(j, d, "settings"))
+    await reply(
+        i,
+        "\n".join(f"**{n + 1}팀** {discord.utils.escape_markdown(name)}" for n, name in enumerate(names))
+        + ("\n\n모집 연동 편성은 재확정하면 공개 결과와 모집에 반영합니다." if d.party_id else ""),
         view=view,
     )

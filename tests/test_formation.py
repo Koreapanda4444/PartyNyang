@@ -213,3 +213,20 @@ class FormationTests(unittest.TestCase):
         with self.assertRaises(RuleError):
             d.add_pair(pair)
         self.assertEqual(d.dump(), before)
+
+    def test_team_names_preserve_roster_and_reset(self):
+        d = draft()
+        d.form()
+        d.confirmed = True
+        before = deepcopy(d.teams)
+        d.rename(0, "고양이 팀")
+        self.assertEqual(d.as_party().team_names[0], "고양이 팀")
+        self.assertTrue(d.confirmed)
+        self.assertEqual(before, d.teams)
+        d.rename(0)
+        self.assertEqual(d.as_party().team_names[0], "BLUE TEAM")
+        for name in ["", "x" * 51, "두\n줄"]:
+            before = d.dump()
+            with self.assertRaises(RuleError):
+                d.rename(0, name)
+            self.assertEqual(d.dump(), before)

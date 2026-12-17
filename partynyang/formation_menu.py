@@ -360,12 +360,14 @@ async def settings_controls(i, view, d):
     if d.locks:
 
         async def unlock(j):
-            d.locks.clear()
-            d.changed()
+            d.unlock_all()
             await formation_screen(j, d, "settings")
 
         view.button("기존 팀 고정 해제", unlock)
     view.button("편성하기", lambda j: generate(j, d), style=discord.ButtonStyle.success)
+    from .formation_members import team_names_screen
+
+    view.button("팀 이름 변경", lambda j: team_names_screen(j, d))
     return f"## {'맞밸' if d.mode == 'balance' else '랜덤'} 편성\n참가자 {len(d.participants)}명 · {d.count}팀 · 팀당 최대 {d.effective_size}명\n인원 {'자동 계산' if d.size is None else '직접 지정'} · 불균등 {'허용 (팀 간 최대 1명 차이)' if d.uneven else '불가 (모든 팀 정원 충족)'}\n\n맞밸은 진행자가 지정한 두 사람이 서로 다른 팀에 배치되는 방식입니다.\n기존 팀 고정 {len(d.locks)}명"
 
 

@@ -257,6 +257,28 @@ class Formation:
         self.check_layout(candidate)
         self.locks = candidate.locks
         self.revision += 1
+        if self.party_id:
+            self.confirmed = False
+
+    def unlock_all(self):
+        self.locks.clear()
+        self.revision += 1
+        if self.party_id:
+            self.confirmed = False
+
+    def rename(self, team, name=None):
+        require(type(team) is int and 0 <= team < self.count, "변경할 팀을 확인하세요.")
+        defaults = ["BLUE TEAM", "RED TEAM"] if self.count == 2 else [f"{n + 1}팀" for n in range(self.count)]
+        name = defaults[team] if name is None else name.strip()
+        require(
+            0 < len(name) <= 50 and "\n" not in name and "\r" not in name,
+            "팀 이름은 줄바꿈 없이 1~50자로 입력하세요.",
+        )
+        self.team_names = self.as_party().team_names
+        self.team_names[team] = name
+        self.revision += 1
+        if self.party_id:
+            self.confirmed = False
 
 
 def aligned_rows(p):
