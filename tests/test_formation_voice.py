@@ -174,3 +174,14 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("이동 4명", await gather_lobby(self.i, self.d))
         self.assertEqual((self.d.participants, self.d.pairs, self.d.teams, self.d.voice), before)
         self.assertTrue(self.d.confirmed)
+
+    async def test_shared_voice_warning_hides_private_session_details(self):
+        from partynyang.domain import VoiceConflict
+        from partynyang.voice import voice_warning
+
+        conflict = VoiceConflict(
+            "100", [dict(source_channel="0", own=False, title="비공개 편성 제목", team="비공개 팀 이름")]
+        )
+        warning = voice_warning(self.i, conflict)
+        self.assertNotIn("비공개", warning)
+        self.assertIn("중복 사용", warning)

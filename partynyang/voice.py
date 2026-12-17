@@ -345,14 +345,10 @@ def voice_warning(i, conflict):
     lines = [f"## 통화방 중복 사용\n<#{conflict.channel_id}>을 이미 사용 중입니다."]
     for row in conflict.conflicts[:8]:
         channel = i.guild.get_channel(int(row["source_channel"]))
-        title = (
-            row["title"]
-            if row.get("own") or channel and channel.permissions_for(i.user).view_channel
-            else "다른 활성 모집"
-        )
-        lines.append(
-            discord.utils.escape_markdown(title) + " · " + discord.utils.escape_markdown(row["team"])
-        )
+        visible = row.get("own") or channel and channel.permissions_for(i.user).view_channel
+        title = row["title"] if visible else "다른 활성 모집·편성"
+        team = row["team"] if visible else "지정된 통화방"
+        lines.append(discord.utils.escape_markdown(title) + " · " + discord.utils.escape_markdown(team))
     lines.append("의도한 공유라면 확인하세요. 기존 채널 권한은 유지됩니다.")
     return "\n".join(lines)
 
