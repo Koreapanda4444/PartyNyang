@@ -4,7 +4,7 @@ import asyncio
 
 import discord
 
-from .domain import VoiceConflict, check_teams, require
+from .domain import VoiceConflict, check_teams, default_voice_map, require
 from .formation_session import persist, validate_live
 from .interactions import actor, perform, reply
 from .messages import voice_text
@@ -76,6 +76,12 @@ async def save_voice(i, d, team, channel_id, *, shared=False):
                 for k, value in d.voice.items()
                 if k != team and value == channel_id
             ]
+            if d.id:
+                conflicts.extend(
+                    await asyncio.to_thread(
+                        i.client.service.voice_conflicts, d.id, d.guild_id, channel_id, team=team
+                    )
+                )
             if conflicts:
                 raise VoiceConflict(channel_id, conflicts)
         if channel_id:
@@ -170,6 +176,7 @@ async def draft_voice_screen(i, d, team="common", notice="", page=0):
     view.button("선택한 통화방 지정 해제", remove)
     view.button("전체 지정 해제", clear, style=discord.ButtonStyle.danger)
     view.button("팀별 채널 생성", create)
+    view.button("서버 기본값으로 복원", lambda j: restore_defaults(j, d))
     from .formation_menu import formation_screen
 
     view.button("편성 결과로", lambda j: formation_screen(j, d, "result"))
@@ -263,3 +270,43 @@ async def move_formation(i, d, *, target):
             require(i.user.guild_permissions.move_members, "진행자의 멤버 이동 권한이 변경되었습니다.")
 
         return await transfer_members(i, d.as_party(), target=target, validate=validate)
+
+
+async def restore_defaults(i, d, *, shared=False):
+    await acknowledge(i)
+    await authorize_voice(i, d, teams=False)
+    settings = await asyncio.to_thread(i.client.service.settings, d.guild_id)
+    rooms = default_voice_map(settings, d.count)
+    for channel in set(rooms.values()):
+        await selected_channel(i, channel)
+    if d.party_id:
+        try:
+            updated = await perform(
+                i, d.party_id, "voice_restore", expected_revision=d.party_revision, allow_shared=shared
+            )
+        except VoiceConflict as conflict:
+            from .voice import voice_warning
+
+            return await confirm_task(
+                i, voice_warning(i, conflict), lambda j: restore_defaults(j, d, shared=True)
+            )
+        d.voice, d.voice_defaults, d.party_revision = (
+            dict(updated.voice),
+            dict(updated.voice_defaults),
+            updated.revision,
+        )
+    else:
+        if not shared:
+            for key, channel in rooms.items():
+                conflicts = await asyncio.to_thread(
+                    i.client.service.voice_conflicts, d.id, d.guild_id, channel, team=key
+                )
+                if conflicts or sum(v == channel for v in rooms.values()) > 1:
+                    return await confirm_task(
+                        i,
+                        "다른 모집·편성 또는 팀에서 사용 중인 통화방이 포함되어 있습니다. 기본값으로 복원할까요?",
+                        lambda j: restore_defaults(j, d, shared=True),
+                    )
+        d.voice, d.voice_defaults = rooms, default_voice_map(settings)
+        await persist(i, d)
+    await formation_voice(i, d, notice="서버 기본 통화방을 불러왔습니다.")

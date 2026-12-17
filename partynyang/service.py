@@ -12,6 +12,7 @@ from .domain import (
     VoiceConflict,
     check_teams,
     default_settings,
+    default_voice_map,
     require,
     reroll_teams,
     validate_pairs,
@@ -229,8 +230,10 @@ class Service(TeamStore):
                 repeat_mentions=s["repeat_mentions"],
             )
             self.assign_mention(c, p, actor, automatic=True)
-            if s["default_voice"]:
-                p.voice = {"common": s["default_voice"]}
+            p.voice_defaults = default_voice_map(s)
+            p.voice = dict(p.voice_defaults)
+            p.team_count = max([2] + [int(k) + 1 for k in p.voice if k.isdecimal()])
+            p.reconcile()
             if s["auto_close_minutes"]:
                 p.closes_at = now + s["auto_close_minutes"] * 60
             for key, value in options.items():
@@ -504,6 +507,10 @@ class Service(TeamStore):
         uneven = a.get("uneven", p.team_uneven)
         teams, p.reroll_repeated = reroll_teams(p, count, size, targets, mode, uneven=uneven)
         p.teams, p.targets, p.team_size, p.team_mode = teams, list(targets), size, mode
+        for n in range(p.team_count, count):
+            if str(n) in p.voice_defaults:
+                p.voice[str(n)] = p.voice_defaults[str(n)]
+        p.team_count = count
         p.team_uneven = uneven
         p.team_names = (p.team_names + [f"{i + 1}팀" for i in range(len(p.team_names), count)])[:count]
         p.team_confirmed, p.team_stale = False, False
@@ -515,6 +522,10 @@ class Service(TeamStore):
         p.groups = [list(pair) for pair in a["pairs"]]
         validate_pairs(p.groups, p.targets)
         p.teams = [list(team) for team in a["teams"]]
+        for n in range(p.team_count, len(p.teams)):
+            if str(n) in p.voice_defaults:
+                p.voice[str(n)] = p.voice_defaults[str(n)]
+        p.team_count = len(p.teams)
         p.team_size, p.team_mode = a["size"], a["mode"]
         p.team_uneven = bool(a["uneven"])
         p.locks = dict(a["locks"])
@@ -558,7 +569,6 @@ class Service(TeamStore):
         p.team_confirmed, p.team_stale = False, False
         p.team_size = 0
         p.reroll_repeated = False
-        p.voice = {k: v for k, v in p.voice.items() if k == "common"}
 
     def _team_confirm(self, c, p, actor, a, s, now):
         if p.team_stale:
@@ -639,11 +649,12 @@ class Service(TeamStore):
                         "own": own,
                     }
                 )
+        result.extend(self.formation_voice_conflicts(conn, party_id, guild_id, channel_id, str(team)))
         return result
 
     def _voice(self, c, p, actor, a, s, now):
         key, channel = str(a.get("team", "common")), a.get("channel")
-        require(key == "common" or (key.isdigit() and int(key) < len(p.teams)), "팀을 먼저 편성하세요.")
+        require(key == "common" or (key.isdigit() and int(key) < p.team_count), "설정할 팀을 확인하세요.")
         if channel:
             require(
                 not s["voice_channels"] or str(channel) in s["voice_channels"],
@@ -901,6 +912,14 @@ class Service(TeamStore):
     def _voice_clear(self, c, p, actor, a, s, now):
         p.voice = {}
 
+    def _voice_restore(self, c, p, actor, a, s, now):
+        rooms = default_voice_map(s, p.team_count)
+        for key, channel in rooms.items():
+            conflicts = self.voice_conflicts(p.id, p.guild_id, channel, team=key, conn=c)
+            if conflicts and not a.get("allow_shared", False):
+                raise VoiceConflict(channel, conflicts)
+        p.voice, p.voice_defaults = rooms, default_voice_map(s)
+
     def channel_deleted(self, guild_id, channel_id):
         with self.db.transaction() as c:
             s = self.settings(guild_id, c)
@@ -908,6 +927,7 @@ class Service(TeamStore):
                 if s[key] == channel_id:
                     s[key] = None
             s["voice_channels"] = [v for v in s["voice_channels"] if v != channel_id]
+            s["default_team_voice"] = {k: v for k, v in s["default_team_voice"].items() if v != channel_id}
             c.execute(delete(guilds).where(guilds.c.id == guild_id))
             c.execute(insert(guilds).values(id=guild_id, settings=s))
             for data in (

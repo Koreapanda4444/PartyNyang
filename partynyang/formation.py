@@ -25,6 +25,7 @@ class Formation:
     voice_source: str | None = None
     voice_members: list[str] = field(default_factory=list)
     voice: dict[str, str] = field(default_factory=dict)
+    voice_defaults: dict[str, str] = field(default_factory=dict)
     confirmed: bool = False
     public_message: object = None
     revision: int = 0
@@ -57,7 +58,7 @@ class Formation:
             owner,
             targets,
             pairs,
-            count=len(p.teams) or 2,
+            count=p.team_count,
             size=p.team_size or None,
             uneven=p.team_uneven if p.teams else True,
             mode=p.team_mode if len(p.teams) <= 2 else "random",
@@ -67,6 +68,7 @@ class Formation:
             party_id=p.id,
             party_revision=p.revision,
             voice=dict(p.voice),
+            voice_defaults=dict(p.voice_defaults),
             confirmed=p.team_confirmed,
         )
         if pairs != p.groups or p.team_stale:
@@ -118,9 +120,14 @@ class Formation:
         require(size is None or type(size) is int and 1 <= size <= 250, "팀당 인원은 1~250명입니다.")
         require(mode in {"random", "balance"}, "편성 방식을 확인하세요.")
         require(mode != "balance" or count == 2, "맞밸 편성은 2팀에서 사용할 수 있습니다.")
+        previous_count = self.count
         self.count, self.size, self.mode, self.uneven = count, size, mode, uneven
         self.locks = {u: t for u, t in self.locks.items() if t < count}
         self.voice = {k: v for k, v in self.voice.items() if k == "common" or int(k) < count}
+        for n in range(previous_count, count):
+            if str(n) in self.voice_defaults:
+                self.voice[str(n)] = self.voice_defaults[str(n)]
+        self.team_names = self.team_names[:count]
         self.changed()
 
     def as_party(self):
@@ -145,6 +152,8 @@ class Formation:
             team_uneven=self.uneven,
             team_confirmed=self.confirmed,
             voice=dict(self.voice),
+            voice_defaults=dict(self.voice_defaults),
+            team_count=self.count,
         )
 
     def form(self):

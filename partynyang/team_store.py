@@ -6,7 +6,7 @@ from copy import deepcopy
 from sqlalchemy import insert, select, update
 
 from .db import team_results, team_sessions
-from .domain import has_confirmed_teams, require
+from .domain import default_voice_map, has_confirmed_teams, require
 from .formation import Formation
 
 
@@ -49,6 +49,9 @@ class TeamStore:
                 d.stored_revision += 1
                 self.write_formation(c, d)
             d = Formation(actor.guild_id, actor.id, id=uuid.uuid4().hex[:16], created_at=self.clock())
+            settings = self.settings(actor.guild_id, c)
+            d.voice_defaults = default_voice_map(settings)
+            d.voice = default_voice_map(settings, d.count)
             c.execute(
                 insert(team_sessions).values(
                     id=d.id, guild_id=d.guild_id, owner_id=d.owner, active=True, data=d.dump()
@@ -213,3 +216,23 @@ class TeamStore:
                     d.voice = voice
                     d.stored_revision += 1
                     self.write_formation(c, d)
+
+    def formation_voice_conflicts(self, c, session_id, guild_id, channel_id, team):
+        conflicts = []
+        for data in c.execute(
+            select(team_sessions.c.data).where(
+                team_sessions.c.guild_id == str(guild_id), team_sessions.c.active.is_(True)
+            )
+        ).scalars():
+            d = Formation.load(data)
+            for key, value in d.voice.items():
+                if value == str(channel_id) and not (d.id == session_id and key == team):
+                    conflicts.append(
+                        dict(
+                            source_channel="0",
+                            title="독립 팀 편성",
+                            own=d.id == session_id,
+                            team="공용 대기실" if key == "common" else d.as_party().team_names[int(key)],
+                        )
+                    )
+        return conflicts

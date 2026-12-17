@@ -90,6 +90,7 @@ def default_settings():
         notification_channel=None,
         voice_channels=[],
         default_voice=None,
+        default_team_voice={},
         creator_roles=[],
         manager_roles=[],
         max_capacity=100,
@@ -146,6 +147,8 @@ class Party:
     team_stale: bool = False
     reroll_repeated: bool = False
     voice: dict[str, str] = field(default_factory=dict)
+    voice_defaults: dict[str, str] = field(default_factory=dict)
+    team_count: int = 2
     ready_active: bool = False
     ready: list[str] = field(default_factory=list)
     reminder_enabled: bool = False
@@ -169,6 +172,7 @@ class Party:
     @classmethod
     def load(cls, data):
         data = dict(data)
+        data.setdefault("team_count", len(data.get("teams", [])) or 2)
         data.setdefault("mention_role_source", "legacy" if data.get("mention_role") else "auto")
         party = cls(**data)
         party.reconcile()
@@ -216,11 +220,14 @@ class Party:
         self.locks = {
             u: t for u, t in self.locks.items() if u in members and type(t) is int and 0 <= t < len(teams)
         }
+        self.team_count = len(teams) or self.team_count
         self.team_names = [
-            (self.team_names[i] if i < len(self.team_names) else f"{i + 1}팀") for i in range(len(teams))
+            (self.team_names[i] if i < len(self.team_names) else f"{i + 1}팀") for i in range(self.team_count)
         ]
         self.voice = {
-            k: v for k, v in self.voice.items() if k == "common" or (k.isdecimal() and int(k) < len(teams))
+            k: v
+            for k, v in self.voice.items()
+            if k == "common" or (k.isdecimal() and int(k) < self.team_count)
         }
         if changed and teams:
             self.team_confirmed, self.team_stale = False, True
@@ -231,6 +238,18 @@ class Party:
 
 
 def validate_settings(s):
+    require(isinstance(s["default_team_voice"], dict), "기본 팀 통화방 설정을 확인하세요.")
+    require(
+        all(
+            k.isdecimal() and 0 <= int(k) < 25 and str(int(k)) == k and isinstance(v, str) and v.isdecimal()
+            for k, v in s["default_team_voice"].items()
+        ),
+        "기본 팀 통화방은 1~25팀의 음성 채널입니다.",
+    )
+    require(
+        all(not s["voice_channels"] or v in s["voice_channels"] for v in default_voice_map(s).values()),
+        "기본 통화방은 허용된 음성 채널이어야 합니다.",
+    )
     for key, low, high in [
         ("max_capacity", 1, 500),
         ("concurrent_limit", 1, 100),
@@ -276,6 +295,15 @@ def team_capacities(count, size, total, *, uneven=False):
     require(uneven or total == count * size, "인원이 부족합니다. 자동 인원 또는 불균등 편성을 선택하세요.")
     base, extra = divmod(total, count)
     return [base + (i < extra) for i in range(count)]
+
+
+def default_voice_map(settings, count=25):
+    rooms = {
+        k: v for k, v in settings.get("default_team_voice", {}).items() if k.isdecimal() and int(k) < count
+    }
+    if settings.get("default_voice"):
+        rooms["common"] = settings["default_voice"]
+    return rooms
 
 
 def validate_pairs(pairs, targets):

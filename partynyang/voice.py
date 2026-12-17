@@ -171,6 +171,14 @@ async def voice_menu(i, p, result=None):
     view.button("통화방 설정", configure)
     view.button("전체 지정 해제", clear, style=discord.ButtonStyle.danger)
     view.button("팀별 채널 생성", create)
+
+    async def restore(j):
+        from .formation import Formation
+        from .formation_voice import restore_defaults
+
+        await restore_defaults(j, Formation.from_party(await current(j, p.id), str(j.user.id)))
+
+    view.button("서버 기본값으로 복원", restore)
     await reply(
         i,
         "## 통화방 지정\n"

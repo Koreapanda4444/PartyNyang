@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import asyncio
 
-from .domain import require
+from .domain import default_voice_map, require
 from .interactions import actor, reply
 from .panels import acknowledge, screen
-from .ui import Form, Menu, channel_selector, role_pick
+from .ui import Form, Menu, channel_selector, confirm_task, role_pick
 
 
 async def configure(i, patch, *, expected=None):
@@ -122,7 +122,7 @@ async def settings_menu(i, tab="base"):
 
 
 @screen("채널 관리")
-async def channels_menu(i, tab="recruitment_channel"):
+async def channels_menu(i, tab="recruitment_channel", slot="common", page=0):
     require(actor(i).admin, "서버 관리자만 사용할 수 있습니다.")
     s = await asyncio.to_thread(i.client.service.settings, str(i.guild_id))
     view = Menu(i, admin=True)
@@ -137,12 +137,60 @@ async def channels_menu(i, tab="recruitment_channel"):
         ("default_voice", "기본 통화방"),
     ]
     view.tabs(labels, tab, changed)
+    if tab == "default_voice":
+        options = [("common", "공용 대기실")] + [(str(n), f"{n + 1}팀 통화방") for n in range(25)]
+        page = min(max(page, 0), 1)
+        view.select(
+            options[page * 25 : (page + 1) * 25],
+            lambda j, value: channels_menu(j, tab, value, page),
+            "설정할 기본 통화방",
+        )
+
+        async def assign(j, channels, shared=False):
+            from .formation_voice import selected_channel
+
+            fresh = await asyncio.to_thread(j.client.service.settings, str(j.guild_id))
+            rooms = default_voice_map(fresh)
+            channel = channels[0] if channels else None
+            if channel:
+                await selected_channel(j, channel)
+                require(
+                    not fresh["voice_channels"] or channel in fresh["voice_channels"],
+                    "허용된 통화방을 선택하세요.",
+                )
+                if not shared and any(k != slot and v == channel for k, v in rooms.items()):
+                    return await confirm_task(
+                        j,
+                        "다른 기본 통화방과 같은 채널입니다. 중복 지정할까요?",
+                        lambda k: assign(k, channels, True),
+                    )
+                rooms[slot] = channel
+            else:
+                rooms.pop(slot, None)
+            patch = dict(default_voice=rooms.pop("common", None), default_team_voice=rooms)
+            await configure(j, patch, expected={key: fresh[key] for key in patch})
+
+        view.add_item(channel_selector(dict(options)[slot] + " 선택 · 비우면 해제", assign, minimum=0))
+        view.button(
+            "다음 통화방" if page == 0 else "이전 통화방", lambda j: channels_menu(j, tab, slot, 1 - page)
+        )
+        rooms = default_voice_map(s)
+        body = "\n".join(
+            f"**{label}** " + (f"<#{rooms[key]}>" if key in rooms else "미지정")
+            for key, label in options[page * 25 : (page + 1) * 25]
+        )
+        await reply(i, body + "\n\n새 모집·편성에 적용합니다. 진행 중인 설정은 유지합니다.", view=view)
+        return
 
     async def chosen(j, channels):
         patch = {tab: channels if tab == "voice_channels" else (channels[0] if channels else None)}
         fresh = await asyncio.to_thread(j.client.service.settings, str(j.guild_id))
         if tab == "voice_channels" and channels and fresh["default_voice"] not in channels:
             patch["default_voice"] = None
+        if tab == "voice_channels" and channels:
+            patch["default_team_voice"] = {
+                k: v for k, v in fresh["default_team_voice"].items() if v in channels
+            }
         if tab == "default_voice" and channels:
             require(
                 not fresh["voice_channels"] or channels[0] in fresh["voice_channels"],
